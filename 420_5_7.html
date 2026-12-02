@@ -1,0 +1,2782 @@
+<!-- ОБЪЕКТ-420: БИО-СКАНЕР (§5–§7) -->
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ОБЪЕКТ-420: БИО-СКАНЕР (§5–§7)</title>
+  <!-- Telegram Mini App SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bunker: {
+              bg: '#0b100d',
+              card: '#131b16',
+              elevated: '#19241d',
+              border: '#26382d',
+              green: '#22c55e',
+              greenBright: '#4ade80',
+              amber: '#f59e0b',
+              danger: '#ef4444',
+              cyan: '#38bdf8',
+              text: '#e6f0ea',
+              muted: '#94ab9c'
+            }
+          },
+          fontFamily: {
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'Inter', 'sans-serif'],
+            mono: ['"JetBrains Mono"', '"SF Mono"', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Базовые стили терминала бункера с высокой читаемостью школьного текста */
+    :root {
+      color-scheme: dark;
+    }
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+    body {
+      background-color: #0b100d;
+      background-image:
+        radial-gradient(circle at 50% 0%, rgba(34, 197, 94, 0.08), transparent 55%),
+        linear-gradient(rgba(38, 56, 45, 0.18) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(38, 56, 45, 0.18) 1px, transparent 1px);
+      background-size: 100% 100%, 28px 28px, 28px 28px;
+      color: #e6f0ea;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.25); }
+      50% { box-shadow: 0 0 16px 2px rgba(34, 197, 94, 0.35); }
+    }
+    .animate-in {
+      animation: fadeSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .glow-green {
+      animation: pulseGlow 2.6s infinite;
+    }
+    /* Плавный скролл без лишних полос */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b100d;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #26382d;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Корневой контейнер мобильного приложения (адаптирован под смартфон и десктоп) -->
+  <div id="app" class="max-w-[520px] mx-auto min-h-screen flex flex-col pb-10">
+    <!-- Шапка бортового био-сканера (HUD) -->
+    <header id="hud-header" class="sticky top-0 z-30 backdrop-blur-md bg-[#0b100d]/90 border-b border-bunker-border px-4 py-3">
+      <!-- Заполняется динамически через JS -->
+    </header>
+
+    <!-- Основная рабочая сцена -->
+    <main id="main-view" class="flex-1 px-4 pt-4">
+      <!-- Динамический рендер экранов -->
+    </main>
+  </div>
+
+  <!-- Всплывающее уведомление (Toast вместо alert) -->
+  <div id="toast-container" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-300 opacity-0 translate-y-3 w-[90%] max-w-[420px]">
+    <div id="toast-box" class="bg-bunker-elevated border border-emerald-500/60 text-bunker-text px-4 py-3 rounded-xl shadow-2xl text-sm font-medium text-center"></div>
+  </div>
+
+  <!-- Модальное окно (для панели папы, проверки кода и сброса прогресса — без confirm/alert) -->
+  <div id="modal-backdrop" class="fixed inset-0 z-40 bg-black/80 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div id="modal-content" class="bg-bunker-card border border-bunker-border rounded-2xl w-full max-w-[460px] max-h-[88vh] overflow-y-auto p-5 shadow-2xl animate-in"></div>
+  </div>
+
+  <!-- Скрытое поле для надёжного копирования в буфер обмена (совместимо с iFrame и Telegram WebView) -->
+  <textarea id="clipboard-helper" class="fixed -top-96 -left-96 opacity-0 pointer-events-none" readonly></textarea>
+
+  <script>
+    /* =========================================================================
+     * 1. ИНТЕГРАЦИЯ С TELEGRAM MINI APP SDK + ЗВУКОВОЙ / ТАКТИЛЬНЫЙ ОТКЛИК
+     * ========================================================================= */
+    const TG = {
+      webapp: null,
+      soundEnabled: true,
+      audioCtx: null,
+
+      init() {
+        try {
+          if (window.Telegram && window.Telegram.WebApp) {
+            this.webapp = window.Telegram.WebApp;
+            this.webapp.ready();
+            this.webapp.expand();
+            if (typeof this.webapp.setHeaderColor === 'function') {
+              this.webapp.setHeaderColor('#0b100d');
+            }
+            if (typeof this.webapp.setBackgroundColor === 'function') {
+              this.webapp.setBackgroundColor('#0b100d');
+            }
+          }
+        } catch (err) {
+          // Безопасная работа в обычном браузере вне Telegram
+        }
+      },
+
+      hapticTap() {
+        try {
+          this.webapp?.HapticFeedback?.impactOccurred('light');
+        } catch (e) {}
+        this.playTone(520, 0.03, 'sine', 0.03);
+      },
+
+      hapticSuccess() {
+        try {
+          this.webapp?.HapticFeedback?.notificationOccurred('success');
+        } catch (e) {}
+        this.playChord([523.25, 659.25, 783.99], 0.09, 0.05);
+      },
+
+      hapticError() {
+        try {
+          this.webapp?.HapticFeedback?.notificationOccurred('error');
+        } catch (e) {}
+        this.playChord([220, 185], 0.14, 0.06, 'sawtooth');
+      },
+
+      ensureAudio() {
+        if (!this.soundEnabled) return null;
+        try {
+          if (!this.audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) this.audioCtx = new Ctx();
+          }
+          if (this.audioCtx && this.audioCtx.state === 'suspended') {
+            this.audioCtx.resume();
+          }
+          return this.audioCtx;
+        } catch (e) {
+          return null;
+        }
+      },
+
+      playTone(freq, duration, type = 'sine', gainVal = 0.04) {
+        const ctx = this.ensureAudio();
+        if (!ctx) return;
+        try {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, ctx.currentTime);
+          gain.gain.setValueAtTime(gainVal, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + duration);
+        } catch (e) {}
+      },
+
+      playChord(freqs, stepDur, gainVal = 0.04, type = 'triangle') {
+        const ctx = this.ensureAudio();
+        if (!ctx) return;
+        freqs.forEach((f, idx) => {
+          setTimeout(() => this.playTone(f, stepDur, type, gainVal), idx * 55);
+        });
+      }
+    };
+
+    /* =========================================================================
+     * 2. АВТОНОМНЫЕ ВЕКТОРНЫЕ СХЕМЫ (INLINE SVG — БЕЗ ВНЕШНИХ КАРТИНОК)
+     * ========================================================================= */
+    const DIAGRAMS = {
+      // Схема 1: Риниофит — выход на сушу (§ 5)
+      rhyniophyte: `
+        <svg viewBox="0 0 420 220" class="w-full h-auto rounded-xl bg-[#0d1510] border border-bunker-border">
+          <defs>
+            <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#132219"/>
+              <stop offset="100%" stop-color="#0d1510"/>
+            </linearGradient>
+          </defs>
+          <rect width="420" height="165" fill="url(#skyGrad)"/>
+          <!-- Берег и вода -->
+          <path d="M0 165 Q120 155 240 168 L420 168 L420 220 L0 220 Z" fill="#1e2920"/>
+          <path d="M0 176 Q75 170 125 182 L125 220 L0 220 Z" fill="#12313b" opacity="0.8"/>
+          <text x="12" y="205" fill="#38bdf8" font-size="10" font-family="monospace">ВОДА (ОКЕАН)</text>
+          <text x="275" y="208" fill="#94ab9c" font-size="10" font-family="monospace">СУША (~25 см выс.)</text>
+
+          <!-- Горизонтальная ось и ризоиды -->
+          <path d="M135 167 L235 167" stroke="#4ade80" stroke-width="5" stroke-linecap="round"/>
+          <!-- Ризоиды -->
+          <g stroke="#a3e635" stroke-width="1.6" opacity="0.85">
+            <path d="M150 169 L146 188 M158 169 L160 191 M175 169 L172 190 M192 169 L196 192 M210 169 L207 189 M222 169 L226 188"/>
+          </g>
+
+          <!-- Ветвящиеся побеги риниофита -->
+          <g stroke="#22c55e" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M162 167 L162 105 L142 66"/>
+            <path d="M162 105 L180 72"/>
+            <path d="M205 167 L205 95 L190 52"/>
+            <path d="M205 95 L226 58 L216 34"/>
+            <path d="M226 58 L240 38"/>
+          </g>
+
+          <!-- Спорангии на верхушках -->
+          <g fill="#f59e0b" stroke="#fde68a" stroke-width="1.2">
+            <ellipse cx="142" cy="62" rx="5" ry="8"/>
+            <ellipse cx="180" cy="68" rx="5" ry="8"/>
+            <ellipse cx="190" cy="48" rx="5" ry="8"/>
+            <ellipse cx="216" cy="30" rx="4.5" ry="7.5"/>
+            <ellipse cx="240" cy="34" rx="4.5" ry="7.5"/>
+          </g>
+
+          <!-- Подписи -->
+          <g font-family="sans-serif" font-size="11" fill="#e6f0ea">
+            <line x1="246" y1="34" x2="278" y2="34" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="3,2"/>
+            <text x="282" y="37" fill="#fcd34d" font-weight="bold">Спорангии со спорами</text>
+
+            <line x1="215" y1="82" x2="268" y2="82" stroke="#4ade80" stroke-width="1.2" stroke-dasharray="3,2"/>
+            <text x="272" y="85" font-weight="bold">Покровная ткань</text>
+            <text x="272" y="99" fill="#94ab9c" font-size="10">(защита от высыхания)</text>
+
+            <line x1="226" y1="184" x2="268" y2="184" stroke="#a3e635" stroke-width="1.2" stroke-dasharray="3,2"/>
+            <text x="272" y="187" fill="#bef264" font-weight="bold">Ризоиды (корней НЕТ!)</text>
+          </g>
+
+          <!-- Плашка в углу -->
+          <rect x="10" y="10" width="122" height="40" rx="6" fill="#19241d" stroke="#26382d"/>
+          <text x="18" y="26" fill="#4ade80" font-size="10" font-family="monospace" font-weight="bold">РИНИОФИТЫ</text>
+          <text x="18" y="41" fill="#94ab9c" font-size="9.5" font-family="sans-serif">420–400 млн лет назад</text>
+        </svg>
+      `,
+
+      // Схема 2: Кукушкин лён vs Сфагнум + микроскопия листа сфагнума (§ 6)
+      mossComparison: `
+        <svg viewBox="0 0 420 235" class="w-full h-auto rounded-xl bg-[#0d1510] border border-bunker-border">
+          <!-- Разделители -->
+          <line x1="138" y1="12" x2="138" y2="223" stroke="#26382d" stroke-width="1"/>
+          <line x1="268" y1="12" x2="268" y2="223" stroke="#26382d" stroke-width="1"/>
+
+          <!-- 1. Кукушкин лён -->
+          <text x="69" y="24" text-anchor="middle" fill="#4ade80" font-size="11" font-weight="bold">Кукушкин лён</text>
+          <!-- Коробочка на ножке -->
+          <line x1="69" y1="112" x2="69" y2="55" stroke="#d97706" stroke-width="2.2"/>
+          <ellipse cx="69" cy="50" rx="6" ry="9" fill="#b45309"/>
+          <!-- Колпачок -->
+          <path d="M61 50 Q69 32 77 50 Z" fill="#fbbf24"/>
+          <text x="69" y="36" text-anchor="middle" fill="#fde68a" font-size="9">коробочка (спорофит)</text>
+          <!-- Неветвящийся стебель с листьями -->
+          <line x1="69" y1="112" x2="69" y2="182" stroke="#16a34a" stroke-width="3.5"/>
+          <g stroke="#22c55e" stroke-width="2.2" stroke-linecap="round">
+            <path d="M69 120 L55 112 M69 120 L83 112 M69 132 L53 124 M69 132 L85 124 M69 144 L54 136 M69 144 L84 136 M69 156 L55 148 M69 156 L83 148 M69 168 L57 161 M69 168 L81 161"/>
+          </g>
+          <!-- Ризоиды -->
+          <g stroke="#a3e635" stroke-width="1.5">
+            <path d="M69 182 L58 202 M69 182 L68 205 M69 182 L80 202"/>
+          </g>
+          <text x="69" y="219" text-anchor="middle" fill="#bef264" font-size="10" font-weight="bold">ЕСТЬ ризоиды</text>
+
+          <!-- 2. Сфагнум -->
+          <text x="203" y="24" text-anchor="middle" fill="#86efac" font-size="11" font-weight="bold">Сфагнум (белый)</text>
+          <!-- Ветвистый стебель -->
+          <g stroke="#86efac" stroke-width="2.6" fill="none" stroke-linecap="round">
+            <path d="M203 175 L203 68"/>
+            <path d="M203 72 L185 58 M203 72 L221 58 M203 68 L195 52 M203 68 L212 52"/>
+            <path d="M203 95 L180 108 M203 95 L226 108"/>
+            <path d="M203 120 L182 134 M203 120 L224 134"/>
+            <path d="M203 146 L184 160 M203 146 L222 160"/>
+          </g>
+          <!-- Мелкие коробочки наверху -->
+          <circle cx="195" cy="50" r="3.5" fill="#f59e0b"/>
+          <circle cx="212" cy="50" r="3.5" fill="#f59e0b"/>
+          <!-- Отсутствие ризоидов -->
+          <circle cx="203" cy="192" r="10" fill="#450a0a" stroke="#ef4444" stroke-width="1.5"/>
+          <path d="M198 187 L208 197 M208 187 L198 197" stroke="#f87171" stroke-width="2"/>
+          <text x="203" y="219" text-anchor="middle" fill="#fca5a5" font-size="10" font-weight="bold">НЕТ ризоидов!</text>
+
+          <!-- 3. Клетки листа сфагнума под микроскопом -->
+          <text x="344" y="24" text-anchor="middle" fill="#38bdf8" font-size="10.5" font-weight="bold">Лист сфагнума (×200)</text>
+          <rect x="282" y="36" width="124" height="118" rx="10" fill="#102019" stroke="#2dd4bf" stroke-width="1.2"/>
+          <!-- Крупные прозрачные водоносные клетки -->
+          <g fill="#38bdf8" fill-opacity="0.16" stroke="#7dd3fc" stroke-width="1.2">
+            <polygon points="312,48 338,48 346,72 325,88 302,72"/>
+            <polygon points="354,50 382,50 390,75 368,90 348,74"/>
+            <polygon points="298,94 325,92 336,118 314,138 292,120"/>
+            <polygon points="344,94 374,94 386,120 362,140 339,120"/>
+          </g>
+          <!-- Поры в мёртвых клетках -->
+          <g fill="none" stroke="#bae6fd" stroke-width="1">
+            <circle cx="324" cy="66" r="3.5"/><circle cx="368" cy="68" r="3.5"/>
+            <circle cx="315" cy="114" r="3.5"/><circle cx="362" cy="116" r="3.5"/>
+          </g>
+          <!-- Сеть узких зелёных живых клеток -->
+          <g stroke="#22c55e" stroke-width="4" fill="none" stroke-linecap="round">
+            <path d="M296 72 L325 89 L347 73 L368 91 L392 75"/>
+            <path d="M325 89 L337 119 L362 142"/>
+            <path d="M346 46 L347 73"/>
+          </g>
+          <text x="344" y="172" text-anchor="middle" fill="#4ade80" font-size="9.5" font-weight="bold">Зелёные = живые (питание)</text>
+          <text x="344" y="187" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="bold">Прозрачные = мёртвые</text>
+          <text x="344" y="201" text-anchor="middle" fill="#94ab9c" font-size="9">(воды ×20–25 к массе + сфагнол)</text>
+        </svg>
+      `,
+
+      // Схема 3: Переворот поколений (Мох vs Папоротник)
+      generationFlip: `
+        <svg viewBox="0 0 420 225" class="w-full h-auto rounded-xl bg-[#0d1510] border border-bunker-border">
+          <line x1="210" y1="14" x2="210" y2="212" stroke="#26382d" stroke-width="1.5" stroke-dasharray="4,3"/>
+
+          <!-- Левая половина: МОХ -->
+          <rect x="12" y="12" width="186" height="26" rx="6" fill="#143321"/>
+          <text x="105" y="29" text-anchor="middle" fill="#4ade80" font-size="11" font-weight="bold">У МХОВ (§ 6)</text>
+
+          <!-- Спорофит мха (коробочка) -->
+          <line x1="72" y1="108" x2="72" y2="62" stroke="#f59e0b" stroke-width="2.2"/>
+          <ellipse cx="72" cy="57" rx="6" ry="9" fill="#f59e0b"/>
+          <text x="135" y="62" text-anchor="middle" fill="#fcd34d" font-size="10" font-weight="bold">Спорофит</text>
+          <text x="135" y="74" text-anchor="middle" fill="#94ab9c" font-size="9">(коробочка на ножке)</text>
+
+          <!-- Гаметофит мха (главный кустик) -->
+          <line x1="72" y1="108" x2="72" y2="168" stroke="#22c55e" stroke-width="4"/>
+          <g stroke="#4ade80" stroke-width="2.5" stroke-linecap="round">
+            <path d="M72 118 L56 108 M72 118 L88 108 M72 132 L54 122 M72 132 L90 122 M72 146 L56 136 M72 146 L88 136 M72 158 L58 150 M72 158 L86 150"/>
+          </g>
+          <rect x="98" y="114" width="96" height="38" rx="6" fill="#052e16" stroke="#22c55e"/>
+          <text x="146" y="130" text-anchor="middle" fill="#4ade80" font-size="10.5" font-weight="bold">ГАМЕТОФИТ</text>
+          <text x="146" y="143" text-anchor="middle" fill="#bbf7d0" font-size="9.5">ДОМИНИРУЕТ!</text>
+
+          <!-- Предросток мха -->
+          <path d="M32 195 Q55 186 78 196 Q95 202 114 192" stroke="#4ade80" stroke-width="2.5" fill="none"/>
+          <text x="105" y="213" text-anchor="middle" fill="#86efac" font-size="9.5">Из споры: ПРЕДРОСТОК (нить)</text>
+
+          <!-- Правая половина: ПАПОРОТНИК -->
+          <rect x="222" y="12" width="186" height="26" rx="6" fill="#2e210b"/>
+          <text x="315" y="29" text-anchor="middle" fill="#fbbf24" font-size="11" font-weight="bold">У ПАПОРОТНИКОВ (§ 7)</text>
+
+          <!-- Вайи спорофита -->
+          <g stroke="#22c55e" stroke-width="2.6" fill="none" stroke-linecap="round">
+            <path d="M268 148 Q255 95 236 62"/>
+            <path d="M268 148 Q272 90 278 54"/>
+            <path d="M268 148 Q292 100 310 72"/>
+          </g>
+          <g stroke="#4ade80" stroke-width="2" stroke-linecap="round">
+            <path d="M254 102 L242 98 M254 102 L263 94 M247 82 L235 78 M247 82 L256 75"/>
+            <path d="M273 102 L264 94 M273 102 L283 95 M276 76 L267 70 M276 76 L285 70"/>
+            <path d="M289 108 L282 99 M289 108 L299 104 M300 88 L293 80 M300 88 L309 85"/>
+          </g>
+          <!-- Корневище и придаточные корни -->
+          <path d="M248 150 L292 150" stroke="#a16207" stroke-width="5" stroke-linecap="round"/>
+          <path d="M256 152 L253 167 M268 152 L268 169 M282 152 L285 167" stroke="#ca8a04" stroke-width="1.6"/>
+
+          <rect x="314" y="64" width="94" height="38" rx="6" fill="#2e1d05" stroke="#f59e0b"/>
+          <text x="361" y="80" text-anchor="middle" fill="#fbbf24" font-size="10.5" font-weight="bold">СПОРОФИТ</text>
+          <text x="361" y="93" text-anchor="middle" fill="#fde68a" font-size="9.5">ДОМИНИРУЕТ!</text>
+
+          <!-- Заросток папоротника (сердцевидная пластинка) -->
+          <path d="M352 162 C352 150 336 148 336 158 C336 168 352 175 352 180 C352 175 368 168 368 158 C368 148 352 150 352 162 Z" fill="#22c55e" stroke="#86efac" stroke-width="1.2"/>
+          <path d="M349 176 L346 188 M352 178 L352 190 M355 176 L358 188" stroke="#a3e635" stroke-width="1.2"/>
+          <text x="352" y="143" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="bold">Гаметофит (мм)</text>
+          <text x="315" y="213" text-anchor="middle" fill="#fbbf24" font-size="9.5">Из споры: ЗАРОСТОК (пластинка)</text>
+        </svg>
+      `,
+
+      // Схема 4: Вайя папоротника со спорангиями + Побеги хвоща полевого (§ 7)
+      fernAndHorsetail: `
+        <svg viewBox="0 0 420 220" class="w-full h-auto rounded-xl bg-[#0d1510] border border-bunker-border">
+          <line x1="208" y1="12" x2="208" y2="208" stroke="#26382d" stroke-width="1.2"/>
+
+          <!-- Папоротник: нижняя сторона вайи + корневище -->
+          <text x="104" y="24" text-anchor="middle" fill="#4ade80" font-size="11" font-weight="bold">Папоротник (снизу вайи)</text>
+          <path d="M75 155 Q92 95 112 42" stroke="#16a34a" stroke-width="3" fill="none"/>
+          <!-- Доли вайи -->
+          <g fill="#15803d" stroke="#22c55e" stroke-width="1">
+            <ellipse cx="74" cy="118" rx="18" ry="6" transform="rotate(-18 74 118)"/>
+            <ellipse cx="106" cy="118" rx="18" ry="6" transform="rotate(18 106 118)"/>
+            <ellipse cx="83" cy="92" rx="16" ry="5.5" transform="rotate(-18 83 92)"/>
+            <ellipse cx="113" cy="92" rx="16" ry="5.5" transform="rotate(18 113 92)"/>
+            <ellipse cx="92" cy="68" rx="13" ry="4.5" transform="rotate(-18 92 68)"/>
+            <ellipse cx="118" cy="68" rx="13" ry="4.5" transform="rotate(18 118 68)"/>
+          </g>
+          <!-- Бурые бугорки (спорангии) -->
+          <g fill="#f59e0b">
+            <circle cx="68" cy="120" r="2.3"/><circle cx="76" cy="117" r="2.3"/>
+            <circle cx="102" cy="117" r="2.3"/><circle cx="110" cy="120" r="2.3"/>
+            <circle cx="78" cy="94" r="2.2"/><circle cx="86" cy="91" r="2.2"/>
+            <circle cx="109" cy="91" r="2.2"/><circle cx="117" cy="94" r="2.2"/>
+            <circle cx="90" cy="68" r="2"/><circle cx="116" cy="68" r="2"/>
+          </g>
+          <text x="104" y="143" text-anchor="middle" fill="#fcd34d" font-size="9.5" font-weight="bold">Бурые бугорки = спорангии</text>
+
+          <!-- Корневище под землёй -->
+          <path d="M40 172 L168 172" stroke="#a16207" stroke-width="7" stroke-linecap="round"/>
+          <g stroke="#eab308" stroke-width="1.5">
+            <path d="M58 175 L54 196 M82 175 L84 198 M112 175 L108 197 M142 175 L146 196"/>
+          </g>
+          <text x="104" y="211" text-anchor="middle" fill="#fde68a" font-size="9.5">Корневище (ПОБЕГ!) + корни</text>
+
+          <!-- Хвощ полевой: весенний и летний побеги -->
+          <text x="314" y="24" text-anchor="middle" fill="#fbbf24" font-size="11" font-weight="bold">Хвощ полевой (2 побега)</text>
+          <!-- Общее корневище хвоща -->
+          <path d="M236 180 L392 180" stroke="#92400e" stroke-width="5" stroke-linecap="round"/>
+
+          <!-- Весенний бурый побег -->
+          <line x1="272" y1="180" x2="272" y2="74" stroke="#b45309" stroke-width="5"/>
+          <path d="M267 135 L277 135 M267 105 L277 105" stroke="#78350f" stroke-width="3"/>
+          <ellipse cx="272" cy="58" rx="7" ry="15" fill="#d97706" stroke="#fde68a" stroke-width="1.2"/>
+          <text x="272" y="196" text-anchor="middle" fill="#fdba74" font-size="9.5" font-weight="bold">Весенний (бурый)</text>
+          <text x="272" y="209" text-anchor="middle" fill="#94ab9c" font-size="8.8">колосок со спорами</text>
+
+          <!-- Летний зелёный побег -->
+          <line x1="354" y1="180" x2="354" y2="54" stroke="#22c55e" stroke-width="3.5"/>
+          <g stroke="#4ade80" stroke-width="1.8" fill="none" stroke-linecap="round">
+            <path d="M354 146 L332 128 M354 146 L376 128 M354 146 L340 124 M354 146 L368 124"/>
+            <path d="M354 116 L330 96 M354 116 L378 96 M354 116 L341 93 M354 116 L367 93"/>
+            <path d="M354 88 L335 70 M354 88 L373 70 M354 88 L344 67 M354 88 L364 67"/>
+          </g>
+          <text x="354" y="196" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="bold">Летний (зелёный)</text>
+          <text x="354" y="209" text-anchor="middle" fill="#94ab9c" font-size="8.8">фотосинтез + кремнезём</text>
+        </svg>
+      `
+    };
+
+    /* =========================================================================
+     * 3. УЧЕБНАЯ БАЗА ПО ПАСЕЧНИКУ (§ 5, § 6, § 7) С ЗАЩИТОЙ ОТ ПУТАНИЦЫ
+     * ========================================================================= */
+    const SECTORS = [
+      {
+        id: 's1',
+        code: 'СЕКТОР 01 // § 5',
+        title: 'Высшие споровые и выход на сушу',
+        subtitle: 'Риниофиты, ткани, спорангии и чередование поколений',
+        icon: '🛰️',
+        blocks: [
+          {
+            id: 's1_b1',
+            topic: '§5: Риниофиты и выход на сушу',
+            hook: {
+              question: '420 млн лет назад волна выбросила многоклеточную водоросль на пустой каменный берег. Света вокруг в избытке, травоядных врагов на суше ещё нет. От чего она погибнет в первый же час?',
+              options: [
+                { id: 'a', text: 'Высохнет на воздухе без наружной защитной ткани', correct: true },
+                { id: 'b', text: 'Сгорит от избытка кислорода в атмосфере', correct: false },
+                { id: 'c', text: 'Погибнет из-за отсутствия цветков и семян', correct: false }
+              ],
+              insight: 'В воде водоросль впитывала влагу всей поверхностью тела. На суше воздух мгновенно вытягивает воду из клеток — первым наземным растениям понадобилась покровная ткань.'
+            },
+            briefing: {
+              diagram: 'rhyniophyte',
+              analogy: 'Представь выход диггера из затопленного коллектора в сухой раскалённый цех: первым делом нужен герметичный костюм ОЗК (покровная ткань), чтобы не высохнуть, и шланги-зацепы за грунт (ризоиды).',
+              schoolRule: 'Более <b>400 млн лет назад</b> от древних <b>многоклеточных зелёных водорослей</b> произошли первые наземные растения — <b>риниофиты</b> (высота ~25 см, найдены у с. Райни, вымерли). У них появилась <b>покровная ткань</b> (защита от высыхания) и примитивная проводящая система, но <b>настоящих корней, стеблей и листьев ещё НЕ было</b>. К почве они крепились <b>ризоидами</b> и размножались <b>спорами</b>.',
+              roots: [
+                'Ризоиды («риза» — корень, «эйдос» — вид) = нитевидные выросты ВМЕСТО корней',
+                'Риниофиты = первые вымершие наземные растения (420–400 млн лет назад)'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Палеоботаник изучал окаменелость риниофита под микроскопом. Какое сочетание признаков характерно именно для этих первых наземных растений?',
+              options: [
+                { id: 'o1', text: 'Наличие покровной ткани и ризоидов при отсутствии настоящих корней, стеблей и листьев', correct: true },
+                { id: 'o2', text: 'Наличие мощного подземного корневища, рассечённых листьев и семян', correct: false },
+                { id: 'o3', text: 'Одноклеточное слоевище со жгутиками и светочувствительным глазком', correct: false },
+                { id: 'o4', text: 'Хорошо развитая стержневая корневая система и цветки на верхушках побегов', correct: false }
+              ],
+              explanation: 'По учебнику (§ 5): у риниофитов уже была покровная ткань и примитивная проводящая система, крепились они ризоидами, но настоящих корней, стеблей и листьев ещё не имели.'
+            }
+          },
+          {
+            id: 's1_b2',
+            topic: '§5: Признаки высших споровых и 4 отдела',
+            hook: {
+              question: 'Морская водоросль ламинария вырастает до 20 метров, а мох кукушкин лён — всего 15 см. Почему крошечный мох называют ВЫСШИМ растением, а гигантскую ламинарию — НИЗШИМ?',
+              options: [
+                { id: 'a', text: 'У мха есть специализированные ткани и органы (стебель и листья), а у водоросли — слоевище', correct: true },
+                { id: 'b', text: 'Потому что все наземные организмы автоматически считаются высшими по размеру клеток', correct: false },
+                { id: 'c', text: 'Потому что ламинария не способна к фотосинтезу в солёной воде', correct: false }
+              ],
+              insight: 'Дело не в размере, а в сложности инженерии: у водорослей все клетки почти одинаковые (слоевище), а у высших растений есть ткани и органы.'
+            },
+            briefing: {
+              analogy: 'Водоросль — это сплошной кусок резинового шланга (слоевище), а высшее растение — полноценный бункер, разделённый на обшивку, трубопроводы и рабочие отсеки (ткани и органы).',
+              schoolRule: 'У <b>высших растений</b> имеются специализированные <b>ткани</b> и тело расчленено на <b>органы</b>. К <b>высшим споровым растениям</b> относятся ровно <b>4 отдела</b>: <b>Моховидные, Папоротниковидные, Хвощевидные и Плауновидные</b> (достигли расцвета ~300 млн лет назад). Их споры созревают в специальных органах бесполого размножения — <b>спорангиях</b>.',
+              roots: [
+                'Спора = специализированная клетка бесполого размножения',
+                'Спорангий («спора» + «ангейон» — сосуд/вместилище) = орган, где созревают споры'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Какая группа растений НЕ относится к высшим споровым растениям?',
+              options: [
+                { id: 'o1', text: 'Отдел Бурые водоросли (ламинария, цистозейра)', correct: true },
+                { id: 'o2', text: 'Отдел Моховидные (кукушкин лён, сфагнум)', correct: false },
+                { id: 'o3', text: 'Отдел Хвощевидные (хвощ полевой)', correct: false },
+                { id: 'o4', text: 'Отдел Плауновидные (плаун булавовидный)', correct: false }
+              ],
+              explanation: 'Водоросли — это низшие растения (их тело представлено слоевищем без тканей и органов). К высшим споровым относятся мхи, папоротники, хвощи и плауны.'
+            }
+          },
+          {
+            id: 's1_b3',
+            topic: '§5: Главная уязвимость — зависимость оплодотворения от воды',
+            hook: {
+              question: 'Высшие споровые оделись в покровную ткань и рассеивают сухие споры по ветру на километры. Почему же они так и не смогли захватить сухие степи и пустыни?',
+              options: [
+                { id: 'a', text: 'Их мужским гаметам (сперматозоидам) нужна капельная вода, чтобы доплыть до яйцеклетки', correct: true },
+                { id: 'b', text: 'Сухие споры мгновенно взрываются на солнечном свету', correct: false },
+                { id: 'c', text: 'Они не способны образовывать хлорофилл при температуре выше +20 °C', correct: false }
+              ],
+              insight: 'Точно в цель! Оторваться от воды до конца споровые не смогли: без плёнки росы или дождя половой процесс блокируется.'
+            },
+            briefing: {
+              analogy: 'Споры летают по воздуху как автономные дроны, но на этапе полового размножения сперматозоид работает как мини-подлодка с вёслами-жгутиками: нет лужицы воды — стыковка невозможна.',
+              schoolRule: 'В <b>жизненном цикле</b> высших споровых чередуются два поколения: <b>спорофит</b> (бесполое поколение, образует <b>споры</b>) и <b>гаметофит</b> (половое поколение, образует гаметы — <b>сперматозоиды</b> и <b>яйцеклетки</b>). Для <b>оплодотворения</b> высшим споровым строго необходима <b>водная среда</b>. После слияния гамет образуется <b>зигота</b>, из неё — <b>зародыш</b>, прорастающий в новый спорофит.',
+              roots: [
+                'Споро-фит («фитон» — растение) = бесполое поколение, дающее СПОРЫ',
+                'Гамето-фит = половое поколение, дающее ГАМЕТЫ (сперматозоиды и яйцеклетки)',
+                'Зигота («соединённый вместе») = клетка после слияния сперматозоида и яйцеклетки'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'На сухом склоне холма из занесённых ветром спор выросли гаметофиты спорового растения, но всё лето не выпадало ни дождей, ни росы. На каком этапе прервётся жизненный цикл?',
+              options: [
+                { id: 'o1', text: 'Не произойдёт оплодотворение, так как сперматозоиды не смогут подплыть к яйцеклеткам без воды', correct: true },
+                { id: 'o2', text: 'На гаметофитах вместо половых клеток сразу начнут созревать семена', correct: false },
+                { id: 'o3', text: 'Опыление произойдёт с помощью ветра, минуя стадию зиготы', correct: false },
+                { id: 'o4', text: 'Спорангии не смогут раскрыться в сухую погоду', correct: false }
+              ],
+              explanation: 'У всех высших споровых мужские гаметы (сперматозоиды) подвижны и передвигаются к яйцеклетке только в капельно-жидкой воде.'
+            }
+          },
+          {
+            id: 's1_b4',
+            topic: '§5: Сборка схемы жизненного цикла высших споровых',
+            briefing: {
+              analogy: 'Зафиксируй жёсткую эстафету: два поколения всегда меняют друг друга по кругу, никогда не перепрыгивая через шаг.',
+              schoolRule: 'Правило чередования поколений (§ 5): <b>Спорофит</b> → <b>Споры (в спорангиях)</b> → <b>Гаметофит</b> → <b>Гаметы (сперматозоиды и яйцеклетки)</b> → <b>Оплодотворение в воде и зигота</b> → <b>Зародыш → новый Спорофит</b>.',
+              roots: [
+                'Из СПОРЫ всегда вырастает ГАМЕТОФИТ (а не сразу новый спорофит!)',
+                'Из ЗИГОТЫ через зародыш всегда вырастает СПОРОФИТ'
+              ]
+            },
+            task: {
+              type: 'chain',
+              question: 'Собери по порядку жизненный цикл высших споровых растений, начиная со взрослого бесполого поколения:',
+              items: [
+                { id: 'c1', text: 'Спорофит (бесполое поколение)' },
+                { id: 'c2', text: 'Созревание спор в спорангиях' },
+                { id: 'c3', text: 'Прорастание споры в гаметофит (половое поколение)' },
+                { id: 'c4', text: 'Образование сперматозоидов и яйцеклеток' },
+                { id: 'c5', text: 'Оплодотворение в капле воды и образование зиготы' },
+                { id: 'c6', text: 'Развитие зародыша и рост нового спорофита' }
+              ],
+              correctOrder: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'],
+              explanation: 'Запомни ключ: Спорофит штампует споры → из споры растёт гаметофит → гаметофит даёт гаметы → в воде образуется зигота → из зародыша вырастает спорофит.'
+            }
+          }
+        ]
+      },
+
+      {
+        id: 's2',
+        code: 'СЕКТОР 02 // § 6',
+        title: 'Отдел Моховидные',
+        subtitle: 'Риччия, кукушкин лён, сфагнум, торф и власть гаметофита',
+        icon: '🧪',
+        blocks: [
+          {
+            id: 's2_b1',
+            topic: '§6: Строение мхов, риччия и предел высоты 80 см',
+            hook: {
+              question: 'Мхи неприхотливы и живут даже в Антарктиде, но даже самый крупный мох на планете не вырастает выше 80 см. Почему мхи не могут стать деревьями?',
+              options: [
+                { id: 'a', text: 'У них нет настоящих корней и слабо развиты проводящие ткани для подъёма воды', correct: true },
+                { id: 'b', text: 'Им не хватает хлорофилла для фотосинтеза на открытом солнце', correct: false },
+                { id: 'c', text: 'Тяжёлые коробочки со спорами ломают стебель при росте выше полуметра', correct: false }
+              ],
+              insight: 'Без настоящих корней и мощного «водопровода» (проводящих тканей) поднять воду на высоту дерева физически невозможно.'
+            },
+            briefing: {
+              analogy: 'Без глубинного насоса (корней) и напорных труб воду на 10-й этаж не подашь — поэтому мхи живут «на первом этаже» у самой влажной земли.',
+              schoolRule: 'У большинства мхов есть <b>стебель и листья</b>, но <b>настоящих корней НЕТ</b> — их заменяют <b>ризоиды</b> (поэтому мхи не превышают <b>80 см</b>). В морях мхи не растут. Выделяют две группы:<br>1) <b>Печёночные мхи</b> — например, плавающая в аквариумах <b>риччия</b>: её тело — вильчаторазветвлённое <b>слоевище</b> (в воде без ризоидов, а на сырой почве при высыхании водоёма образует их).<br>2) <b>Листостебельные мхи</b> — <b>кукушкин лён</b> и <b>сфагнум</b>.',
+              roots: [
+                'Печёночный мох риччия = тело представлено слоевищем',
+                'Листостебельные мхи = есть стебель и листья, корней НЕТ'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Какая особенность характерна для водного печёночного мха риччии?',
+              options: [
+                { id: 'o1', text: 'Тело состоит из вильчаторазветвлённого слоевища и способно образовывать ризоиды при высыхании водоёма', correct: true },
+                { id: 'o2', text: 'Имеет мощное ветвящееся корневище и жёсткие побеги с кремнезёмом', correct: false },
+                { id: 'o3', text: 'Обитает на глубине 100–200 метров в солёных морях и океанах', correct: false },
+                { id: 'o4', text: 'Формирует крупные рассечённые листья — вайи с бурыми спорангиями', correct: false }
+              ],
+              explanation: 'Риччия — примитивный печёночный мох (§ 6): её тело представлено вильчаторазветвлённым слоевищем; плавая в воде, ризоидов не имеет, но на сырой почве может их образовать.'
+            }
+          },
+          {
+            id: 's2_b2',
+            topic: '§6: Кукушкин лён против Сфагнума (строение и клетки)',
+            hook: {
+              question: 'В годы войны в госпиталях при нехватке ваты и йода к ранам прикладывали сухой болотный мох сфагнум: он впитывал в 25 раз больше жидкости, чем весил сам, и не давал ране загноиться. За счёт чего лист толщиной в 1 клетку так работает?',
+              options: [
+                { id: 'a', text: '2/3 листа состоят из крупных мёртвых пустых клеток-резервуаров + выделяется антисептик сфагнол', correct: true },
+                { id: 'b', text: 'Длинные корни сфагнума откачивают бактерии из раны', correct: false },
+                { id: 'c', text: 'Листья сфагнума покрыты толстым слоем смолы и воска', correct: false }
+              ],
+              insight: 'Именно так! Сфагнум — природный перевязочный пакет и антибактериальный фильтр в одном флаконе.'
+            },
+            briefing: {
+              diagram: 'mossComparison',
+              analogy: 'Лист сфагнума устроен как кассета фильтра противогаза (ФПК) и перевязочный пакет ИПП: пустые мёртвые клетки-баки засасывают воду в 20–25 раз тяжелее себя, а антисептик сфагнол убивает бактерии.',
+              schoolRule: 'Жёстко различай два мха (§ 6):<br>• <b>Кукушкин лён</b> (зелёный мох): стебель <b>не ветвится</b>, <b>ЕСТЬ ризоиды</b>, раздельнополый (мужские и женские растения); на женских — коробочки на ножках под волосистыми колпачками.<br>• <b>Сфагнум</b> (белый мох): стебель <b>сильно ветвится</b>, <b>ризоидов НЕТ вообще</b>! Лист в 1 слой из клеток <b>2 типов</b>: узкие живые <b>зелёные клетки с хлоропластами</b> (фотосинтез) и крупные прозрачные <b>мёртвые водоносные клетки</b> (2/3 листа, без цитоплазмы, удерживают воды в <b>20–25 раз больше своей массы</b>). Выделяет бактерицидное вещество <b>сфагнол</b>.',
+              roots: [
+                'Кукушкин лён = ЕСТЬ ризоиды, прямой стебель',
+                'Сфагнум = НЕТ ризоидов, живые зелёные + мёртвые водоносные клетки + сфагнол'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Чем строение белого мха сфагнума отличается от строения зелёного мха кукушкина льна?',
+              options: [
+                { id: 'o1', text: 'У сфагнума отсутствуют ризоиды, стебель ветвится, а листья содержат мёртвые водоносные клетки', correct: true },
+                { id: 'o2', text: 'У сфагнума имеются настоящие придаточные корни и неветвящийся стебель', correct: false },
+                { id: 'o3', text: 'Листья сфагнума состоят исключительно из мёртвых клеток без хлоропластов', correct: false },
+                { id: 'o4', text: 'У кукушкина льна нет ризоидов, а у сфагнума развита стержневая корневая система', correct: false }
+              ],
+              explanation: 'Ключевое отличие в тестах (§ 6): у кукушкина льна ризоиды есть и стебель не ветвится, а у взрослого сфагнума ризоидов НЕТ, стебель ветвистый, и в листьях 2 типа клеток (живые зелёные + мёртвые водоносные).'
+            }
+          },
+          {
+            id: 's2_b3',
+            topic: '§6: Образование торфа и заболачивание почв',
+            hook: {
+              question: 'При разработке старых торфяных болот на глубине иногда находят древние деревянные лодки и пни тысячелетней давности — древесина вообще не сгнила! Почему в толще торфа останавливается гниение?',
+              options: [
+                { id: 'a', text: 'В торфяной толще почти нет кислорода, а сфагнол подавляет развитие бактерий', correct: true },
+                { id: 'b', text: 'Торф имеет температуру ниже −15 °C круглый год, как вечная мерзлота', correct: false },
+                { id: 'c', text: 'Корни сосен выделяют в болото серную кислоту', correct: false }
+              ],
+              insight: 'Торфяник консервирует органику как затопленный герметичный бункер: ни кислорода, ни гнилостных бактерий.'
+            },
+            briefing: {
+              analogy: 'Ковёр сфагнума работает как гидрозатвор: впитывает тонны воды, перекрывает доступ воздуха к грунту и превращает лес в болото, а нижние слои прессуются в горючий торф.',
+              schoolRule: 'Поселяясь сплошным ковром в лесах и на лугах, мхи затрудняют доступ воздуха в почву, что вызывает её закисание и <b>заболачивание</b>. Отмирая на болотах (мало кислорода + <b>сфагнол</b>), сфагновые мхи образуют <b>торф</b>. Человек использует торф как <b>топливо, удобрение и химическое сырьё</b> (древесный спирт, карболовая кислота, пластмассы, изоляционные ленты, смолы).',
+              roots: [
+                'Сфагновые мхи → заболачивание почв + образование ТОРФА (не каменного угля!)'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Какова роль сфагновых мхов в природе и хозяйственной деятельности человека?',
+              options: [
+                { id: 'o1', text: 'Вызывают заболачивание почв и при отмирании образуют залежи торфа', correct: true },
+                { id: 'o2', text: 'Сформировали залежи каменного угля в палеозойскую эру', correct: false },
+                { id: 'o3', text: 'Обогащают почву атмосферным кислородом и осушают болота', correct: false },
+                { id: 'o4', text: 'Служат сырьём для получения агар-агара и кристаллического йода', correct: false }
+              ],
+              explanation: 'Не перепутай на контрольной: ТОРФ образуют мхи (особенно сфагнум), каменный уголь — древние папоротники, хвощи и плауны, а агар-агар и йод добывают из водорослей.'
+            }
+          },
+          {
+            id: 's2_b4',
+            topic: '§6: Цикл развития мха и доминирование гаметофита',
+            hook: {
+              question: 'Посмотри на мох кукушкин лён с коробочкой наверху. Зелёный стебелёк с листьями и коричневая коробочка на ножке — кто из них здесь «главный хозяин», а кто живёт за чужой счёт?',
+              options: [
+                { id: 'a', text: 'Главный — зелёный кустик (гаметофит), а коробочка на ножке (спорофит) растёт прямо на женском растении', correct: true },
+                { id: 'b', text: 'Главный — спорофит (зелёный кустик), а гаметофит спрятан глубоко под землёй', correct: false },
+                { id: 'c', text: 'Оба поколения живут отдельно на расстоянии нескольких метров друг от друга', correct: false }
+              ],
+              insight: 'Это уникальная черта моховидных среди всех высших растений: у мхов доминирует ГАМЕТОФИТ!'
+            },
+            briefing: {
+              diagram: 'generationFlip',
+              analogy: 'У мхов всё наоборот по сравнению с остальными высшими растениями: зелёный кустик — это основная база (гаметофит), а коробочка на ножке — просто надстройка-контейнер со спорами (спорофит) на макушке женского кустика.',
+              schoolRule: '<b>У моховидных в жизненном цикле доминирует (преобладает) половое поколение — ГАМЕТОФИТ</b> (само зелёное листостебельное растение). Из проросшей споры мха сначала образуется тонкая ветвящаяся зелёная нить — <b>предросток, или протонема</b>. Из её почек вырастают мужские и женские гаметофиты. Во время дождя сперматозоиды плывут к яйцеклетке → образуется <b>зигота</b> → из неё прямо <b>на женском растении</b> развивается <b>коробочка на ножке — спорофит</b> (подчинённое бесполое поколение).',
+              roots: [
+                'ПРЕД-росток (протонема) = тонкая зелёная НИТЬ из споры МХА',
+                'Гаметофит мха = сам зелёный стебелёк с листьями (ДОМИНИРУЕТ)',
+                'Спорофит мха = коробочка на ножке на женском растении'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Что в жизненном цикле мха кукушкин лён представляет собой спорофит (бесполое поколение)?',
+              options: [
+                { id: 'o1', text: 'Коробочку со спорами на длинной ножке, развивающуюся на женском растении', correct: true },
+                { id: 'o2', text: 'Зелёное листостебельное мужское и женское растение с ризоидами', correct: false },
+                { id: 'o3', text: 'Тонкую ветвящуюся зелёную нить — предросток (протонему)', correct: false },
+                { id: 'o4', text: 'Зелёную сердцевидную пластинку диаметром несколько миллиметров', correct: false }
+              ],
+              explanation: 'У мхов сам зелёный кустик и предросток — это гаметофит (половое поколение), а спорофит (бесполое поколение) — только коробочка на ножке, растущая из зиготы на женском растении!'
+            }
+          },
+          {
+            id: 's2_b5',
+            topic: '§6: Сборка цикла развития мха кукушкин лён',
+            briefing: {
+              analogy: 'Проверим всю цепь мха без единого сбоя: от вылета споры из коробочки до новой коробочки.',
+              schoolRule: 'Цепочка кукушкина льна (§ 6, рис. 19): <b>Спора</b> → <b>Предросток (протонема — зелёная нить)</b> → <b>Мужской и женский гаметофиты</b> → <b>Оплодотворение во время дождя</b> → <b>Зигота на женском растении</b> → <b>Коробочка на ножке (спорофит)</b>.',
+              roots: [
+                'Спора мха → Предросток (нить) → Почки → Листостебельные гаметофиты'
+              ]
+            },
+            task: {
+              type: 'chain',
+              question: 'Установи правильную последовательность стадий цикла развития мха кукушкин лён, начиная с прорастания споры:',
+              items: [
+                { id: 'm1', text: 'Образование из споры зелёной нити — предростка (протонемы)' },
+                { id: 'm2', text: 'Вырастание из почек мужских и женских растений (гаметофитов)' },
+                { id: 'm3', text: 'Созревание сперматозоидов и яйцеклетки на верхушках растений' },
+                { id: 'm4', text: 'Передвижение сперматозоидов к яйцеклетке во время дождя' },
+                { id: 'm5', text: 'Образование зиготы и рост коробочки на ножке (спорофита)' }
+              ],
+              correctOrder: ['m1', 'm2', 'm3', 'm4', 'm5'],
+              explanation: 'Из споры мха растёт зелёная нить (предросток / протонема) → из её почек растут мужские и женские растения (гаметофиты) → в дождевой воде сливаются гаметы → из зиготы на женском растении вырастает коробочка на ножке (спорофит).'
+            }
+          }
+        ]
+      },
+
+      {
+        id: 's3',
+        code: 'СЕКТОР 03 // § 7',
+        title: 'Папоротники, Плауны, Хвощи',
+        subtitle: 'Угольные пласты, вайи, корневище, заросток и спорофит',
+        icon: '⛏️',
+        blocks: [
+          {
+            id: 's3_b1',
+            topic: '§7: Появление настоящих корней, тканей и каменного угля',
+            hook: {
+              question: '300 млн лет назад древние папоротники, хвощи и плауны стояли лесами высотой с 10-этажный дом, а современные тропические папоротники достигают 20 метров. Что появилось у них впервые в отличие от мхов?',
+              options: [
+                { id: 'a', text: 'Настоящие корни и мощные проводящие и механические ткани', correct: true },
+                { id: 'b', text: 'Пыльцевые трубки и семена с запасом питательных веществ', correct: false },
+                { id: 'c', text: 'Двухслойные мёртвые водоносные клетки со сфагнолом', correct: false }
+              ],
+              insight: 'Корни качают воду из грунта, проводящие ткани гонят её на 20 метров вверх, а механические ткани держат ствол как стальная арматура!'
+            },
+            briefing: {
+              analogy: 'Те самые угольные шахты и штольни под землёй — это спрессованные без кислорода гигантские леса древовидных папоротников, хвощей и плаунов возрастом 300 млн лет.',
+              schoolRule: 'У <b>папоротников, плаунов и хвощей</b> впервые появились <b>настоящие корни</b> (придаточные), стебель и листья, а также хорошо развитые <b>проводящие и механические ткани</b> (размеры до <b>20 м</b>). В <b>каменноугольном периоде палеозоя (~300 млн лет назад)</b> их гигантские древовидные предки падали в воду, засыпались илом и песком и <b>без доступа кислорода</b> превратились в <b>каменный уголь</b> (топливо, кокс, смазочные масла, смолы, пластмассы). От вымерших <i>семенных папоротников</i> произошли голосеменные.',
+              roots: [
+                '300 млн лет назад (каменноугольный период) → древние папоротники, хвощи, плауны → КАМЕННЫЙ УГОЛЬ'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Чем объясняется способность некоторых папоротников достигать 20 метров в высоту, в то время как мхи не превышают 80 см?',
+              options: [
+                { id: 'o1', text: 'Наличием настоящих корней и хорошо развитых проводящих и механических тканей', correct: true },
+                { id: 'o2', text: 'Преобладанием полового поколения (гаметофита) в жизненном цикле', correct: false },
+                { id: 'o3', text: 'Способностью поглощать атмосферную влагу мёртвыми клетками листьев', correct: false },
+                { id: 'o4', text: 'Размножением с помощью крупных семян, защищённых околоплодником', correct: false }
+              ],
+              explanation: 'Типовой вопрос из конца § 7: крупные размеры папоротникам обеспечивают настоящие корни + развитые проводящие (водопровод) и механические (каркас) ткани.'
+            }
+          },
+          {
+            id: 's3_b2',
+            topic: '§7: Строение папоротников (корневище, вайи, сальвиния, асплениум)',
+            hook: {
+              question: 'Под землёй у лесного папоротника горизонтально лежит толстый бурый орган, от которого вверх растут перистые листья, а вниз — тонкие корешки. Как биологически правильно назвать этот подземный орган?',
+              options: [
+                { id: 'a', text: 'Корневище — то есть подземный побег (стебель), а НЕ корень', correct: true },
+                { id: 'b', text: 'Главный корень стержневой корневой системы', correct: false },
+                { id: 'c', text: 'Многоклеточный ризоид гаметофита', correct: false }
+              ],
+              insight: 'Красава, это классическая ловушка контрольных: корневище — это подземный ПОБЕГ, а от него отходят придаточные корни!'
+            },
+            briefing: {
+              diagram: 'fernAndHorsetail',
+              analogy: 'Корневище папоротника — это горизонтальный подземный тоннель метро (побег): вниз от него уходят кабели-корни, а наверх выходят рассечённые локаторы — вайи с капсулами спор на изнанке.',
+              schoolRule: 'У папоротников умеренного климата под землёй расположено <b>корневище (подземный побег)</b> с придаточными корнями. Рассечённые листья называются <b>вайями</b>. Летом на <b>нижней стороне вайи</b> образуются бурые бугорки — группы <b>спорангиев</b> со спорами.<br>Особые виды (§ 7): у <b>асплениума</b> на вайях растут <i>выводковые почки</i>; у водного папоротника <b>сальвинии плавающей</b> <i>нет корней</i> (их заменяют подводные листья); <b>азолла</b> живёт в симбиозе с цианобактерией (удобрение на рисовых полях); молодые листья <b>орляка</b> употребляют в пищу.',
+              roots: [
+                'Корневище = подземный ПОБЕГ (а не корень!)',
+                'Вайи = рассечённые листья папоротника (спорангии снизу!)',
+                'Сальвиния плавающая = водный однолетний папоротник БЕЗ корней'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Где у большинства лесных папоротников расположены спорангии со спорами и что представляет собой их подземная часть?',
+              options: [
+                { id: 'o1', text: 'Спорангии — на нижней стороне листьев (вай), а под землёй находится побег — корневище', correct: true },
+                { id: 'o2', text: 'Спорангии — в коробочках на длинных ножках, а под землёй — ризоиды', correct: false },
+                { id: 'o3', text: 'Спорангии — в верхушечных колосках на бурых весенних побегах', correct: false },
+                { id: 'o4', text: 'Спорангии — внутри семязачатков на чешуях шишек, под землёй — стержневой корень', correct: false }
+              ],
+              explanation: 'У папоротников под землёй растёт корневище (видоизменённый побег) с придаточными корнями, а спорангии собраны в бурые бугорки на нижней стороне листьев — вай.'
+            }
+          },
+          {
+            id: 's3_b3',
+            topic: '§7: Жизненный цикл папоротника и господство спорофита',
+            hook: {
+              question: 'В лесу стоит метровый папоротник, а рядом на сырой земле лежит зелёная пластинка размером с ноготь (3–5 мм). Кто из них спорофит, а кто гаметофит?',
+              options: [
+                { id: 'a', text: 'Большой куст папоротника — спорофит (он главный!), а мелкая пластинка — заросток (гаметофит)', correct: true },
+                { id: 'b', text: 'Большой куст — гаметофит (как у мхов), а мелкая пластинка — спорофит', correct: false },
+                { id: 'c', text: 'Это два разных вида растений: папоротник и печёночный мох', correct: false }
+              ],
+              insight: 'В отличие от мхов, у папоротников, хвощей и плаунов произошёл переворот: теперь в цикле доминирует СПОРОФИТ!'
+            },
+            briefing: {
+              diagram: 'generationFlip',
+              analogy: 'У папоротника основная мощная машина — это спорофит (сам куст), а гаметофит ужался до крошечной зелёной «стартовой площадки» на сырой земле — заростка.',
+              schoolRule: '<b>В отличие от мхов, у папоротников, плаунов и хвощей в жизненном цикле преобладает СПОРОФИТ</b> (бесполое поколение — само взрослое растение). Из проросшей споры папоротника развивается маленькая зелёная пластинка с ризоидами — <b>заросток (гаметофит)</b>. На нижней стороне заростка в капельках росы или дождя сперматозоиды подплывают к яйцеклеткам → оплодотворение → <b>зигота</b> → <b>зародыш</b> → вырастает новый папоротник (спорофит), а заросток отмирает.',
+              roots: [
+                'ЗАРОСТОК = маленькая зелёная ПЛАСТИНКА с ризоидами (гаметофит папоротника)',
+                'НЕ ПУТАЙ: у мха из споры нить — ПРЕДросток, у папоротника пластинка — ЗАросток!'
+              ]
+            },
+            task: {
+              type: 'chain',
+              question: 'Выстрой последовательность стадий жизненного цикла папоротника, начиная со взрослого растения:',
+              items: [
+                { id: 'f1', text: 'Взрослое растение папоротника (спорофит) со спорангиями снизу вай' },
+                { id: 'f2', text: 'Созревание, рассеивание ветром и прорастание споры на влажной почве' },
+                { id: 'f3', text: 'Развитие маленькой зелёной пластинки с ризоидами — заростка (гаметофита)' },
+                { id: 'f4', text: 'Оплодотворение в капельке воды под заростком и образование зиготы' },
+                { id: 'f5', text: 'Развитие зародыша и прорастание нового независимого спорофита' }
+              ],
+              correctOrder: ['f1', 'f2', 'f3', 'f4', 'f5'],
+              explanation: 'Взрослый папоротник (спорофит) → споры в спорангиях снизу вайи → прорастание в заросток (гаметофит-пластинку) → оплодотворение в капле росы → зигота и зародыш → новый папоротник.'
+            }
+          },
+          {
+            id: 's3_b4',
+            topic: '§7: Плауны и Хвощи (колоски, кремнезём и кислая почва)',
+            hook: {
+              question: 'Агроном увидел, что всё поле густо заросло хвощом полевым. О каком свойстве почвы сигнализирует хвощ и что нужно внести в землю перед посевом культурных растений?',
+              options: [
+                { id: 'a', text: 'Почва повышенной кислотности — необходимо провести её известкование', correct: true },
+                { id: 'b', text: 'В почве избыток извести и солей — нужно залить поле болотной водой', correct: false },
+                { id: 'c', text: 'Почва полностью стерильна и лишена кремния', correct: false }
+              ],
+              insight: 'Хвощ полевой — живой датчик кислотности грунта! Видишь заросли хвоща — значит, почва кислая и требует известкования.'
+            },
+            briefing: {
+              diagram: 'fernAndHorsetail',
+              analogy: 'Чистая промзона: сухими спорами плауна на заводах обсыпают формы при литье раскалённого металла (чтобы деталь не прилипала), а жёсткими побегами хвоща с кремнезёмом раньше шлифовали металл как наждачкой.',
+              schoolRule: '• <b>Плауны</b>: многолетние вечнозелёные травы сосновых лесов; ползучий стебель с мелкими листьями; споры зреют на прямостоячих побегах в <b>спороносных колосках</b>. Редкие (охраняются). Споры используют в <b>металлургии</b> (обсыпка форм для литья) и как детскую присыпку.<br>• <b>Хвощи</b>: многолетние травы с длинным зимующим <b>корневищем</b>; побеги пропитаны <b>кремнезёмом</b> (полировка металла); индикатор <b>кислой почвы</b> (нужно <b>известкование</b>). У <b>хвоща полевого</b> весной вырастает <b>бурый побег</b> со спороносным колоском (без хлорофилла), а летом — <b>зелёный побег</b> (фотосинтез).',
+              roots: [
+                'Плаун = сосновый лес + спороносный колосок + литьё металла',
+                'Хвощ полевой = весенний бурый побег (споры) + летний зелёный (хлорофилл) + кислая почва'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Чем весенний побег хвоща полевого отличается от летнего побега того же растения?',
+              options: [
+                { id: 'o1', text: 'Весенний побег бурый (без хлорофилла) и несёт на верхушке спороносный колосок, а летний — зелёный, фотосинтезирующий', correct: true },
+                { id: 'o2', text: 'Весенний побег ярко-зелёный с цветками, а летний — сухой бурый с семенами', correct: false },
+                { id: 'o3', text: 'Весенний побег является гаметофитом без корней, а летний — спорофитом', correct: false },
+                { id: 'o4', text: 'На весеннем побеге развиваются широкие рассечённые вайи, а на летнем — хвоинки', correct: false }
+              ],
+              explanation: 'У хвоща полевого (§ 7, рис. 26) весной от корневища отрастают бурые неветвящиеся побеги со спороносными колосками на верхушках, а летом — зелёные ветвистые побеги с хлорофиллом.'
+            }
+          }
+        ]
+      },
+
+      {
+        id: 's4',
+        code: 'СЕКТОР 04 // ФИЛЬТР ЛОВУШЕК',
+        title: 'Анти-путаница перед контрольной',
+        subtitle: 'Жёсткая разводка пар терминов, на которых срезается 80% класса',
+        icon: '🛡️',
+        blocks: [
+          {
+            id: 's4_b1',
+            topic: 'Ловушка №1: Предросток (протонема) ИЛИ Заросток?',
+            briefing: {
+              analogy: 'Смотри на приставку: ПРЕД-росток — тоненькая ниточка МХА (похожа на водоросль-предка). ЗА-росток — зелёная пластинка ПАПОРОТНИКА, под которой «зарождается» новый куст.',
+              schoolRule: '• <b>Предросток (протонема)</b> — тонкая ветвящаяся зелёная <b>нить</b>, вырастающая из споры у <b>Моховидных</b>.<br>• <b>Заросток</b> — маленькая зелёная <b>пластинка</b> (несколько мм) с ризоидами, вырастающая из споры у <b>Папоротниковидных</b> (является гаметофитом).',
+              roots: [
+                'Мох → ПРЕДросток (зелёная нить)',
+                'Папоротник → ЗАросток (зелёная пластинка с ризоидами)'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Из проросшей споры на влажной почве развилась маленькая самостоятельная зелёная пластинка диаметром несколько миллиметров с ризоидами снизу. Как она называется и кому принадлежит?',
+              options: [
+                { id: 'o1', text: 'Заросток — половое поколение (гаметофит) папоротника', correct: true },
+                { id: 'o2', text: 'Предросток (протонема) — половое поколение мха кукушкина льна', correct: false },
+                { id: 'o3', text: 'Слоевище — бесполое поколение (спорофит) печёночного мха риччии', correct: false },
+                { id: 'o4', text: 'Вайя — молодой рассечённый лист древовидного папоротника', correct: false }
+              ],
+              explanation: 'Зелёная пластинка диаметром несколько миллиметров с ризоидами — это ЗАРОСТОК (гаметофит папоротника). А у мха из споры растёт тонкая зелёная нить — предросток (протонема).'
+            }
+          },
+          {
+            id: 's4_b2',
+            topic: 'Ловушка №2: У кого доминирует гаметофит, а у кого — спорофит?',
+            briefing: {
+              analogy: 'Правило «Мхи против всех»: только мхи пошли по тупиковой ветке гаметофита. Все остальные высшие растения сделали ставку на спорофит.',
+              schoolRule: '• <b>Моховидные (§ 6)</b>: преобладает <b>ГАМЕТОФИТ</b> (зелёный стебелёк с листьями), а спорофит — только коробочка на ножке.<br>• <b>Папоротниковидные, Плауновидные, Хвощевидные (§ 7)</b>: преобладает <b>СПОРОФИТ</b> (само взрослое травянистое или древовидное растение с корнями, стеблем и листьями).',
+              roots: [
+                'Только МХИ = главный Гаметофит',
+                'Папоротники + Хвощи + Плауны = главный Спорофит'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'У какого из перечисленных растений в жизненном цикле преобладает половое поколение (гаметофит)?',
+              options: [
+                { id: 'o1', text: 'Кукушкин лён (отдел Моховидные)', correct: true },
+                { id: 'o2', text: 'Папоротник орляк (отдел Папоротниковидные)', correct: false },
+                { id: 'o3', text: 'Хвощ полевой (отдел Хвощевидные)', correct: false },
+                { id: 'o4', text: 'Плаун булавовидный (отдел Плауновидные)', correct: false }
+              ],
+              explanation: 'Только у Моховидных (кукушкин лён, сфагнум, риччия) в жизненном цикле доминирует гаметофит. У папоротников, хвощей и плаунов доминирует спорофит.'
+            }
+          },
+          {
+            id: 's4_b3',
+            topic: 'Ловушка №3: Корневище, Ризоиды или Корни?',
+            briefing: {
+              analogy: 'Учителя обожают ловить на однокоренных словах: «корневище» звучит как корень, но на самом деле это подземный стебель (побег)!',
+              schoolRule: '• <b>У водорослей, риниофитов, мхов и заростка папоротника</b> настоящих корней НЕТ — есть <b>ризоиды</b> (а у взрослого <b>сфагнума</b> и водной <b>сальвинии</b> нет даже их!).<br>• <b>У папоротников, хвощей и плаунов</b> ЕСТЬ <b>настоящие корни</b> (придаточные), отрастающие от подземного побега — <b>корневища</b>.',
+              roots: [
+                'Ризоиды = выросты у мхов, риниофитов и заростка',
+                'Сфагнум = НЕТ ни корней, ни ризоидов',
+                'Корневище = подземный ПОБЕГ у папоротников и хвощей'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'Выберите абсолютно верное утверждение о подземных органах споровых растений:',
+              options: [
+                { id: 'o1', text: 'У кукушкина льна есть ризоиды, у взрослого сфагнума ризоидов нет, а у папоротника есть корневище и придаточные корни', correct: true },
+                { id: 'o2', text: 'У всех мхов и папоротников под землёй расположено корневище со стержневым корнем', correct: false },
+                { id: 'o3', text: 'Корневище хвоща полевого — это главный видоизменённый корень растения', correct: false },
+                { id: 'o4', text: 'Сфагнум всасывает воду из глубоких слоёв торфа длинными ветвистыми ризоидами', correct: false }
+              ],
+              explanation: 'Проверяем все три факта: 1) кукушкин лён крепится ризоидами; 2) у сфагнума ризоидов нет вообще; 3) у папоротников и хвощей под землёй побег (корневище) с придаточными корнями.'
+            }
+          },
+          {
+            id: 's4_b4',
+            topic: 'Ловушка №4: Где искать спорангии и какое ископаемое кто дал?',
+            briefing: {
+              analogy: 'Сведи в единую таблицу три адреса капсул со спорами и два вида горючих ископаемых.',
+              schoolRule: '<b>Где спорангии со спорами:</b><br>• Мхи → в <b>коробочке</b> на ножке.<br>• Папоротники → бурые бугорки на <b>нижней стороне вайи</b>.<br>• Плауны и Хвощи → в <b>спороносных колосках</b> на верхушках побегов.<br><b>Горючие ископаемые:</b><br>• Сфагновые мхи → <b>ТОРФ</b>.<br>• Древние папоротники, хвощи и плауны (300 млн лет назад) → <b>КАМЕННЫЙ УГОЛЬ</b>.',
+              roots: [
+                'Коробочка (мхи) | Изнанка вайи (папоротники) | Спороносный колосок (плауны и хвощи)',
+                'Сфагнум = Торф | Древние папоротники, хвощи, плауны = Каменный уголь'
+              ]
+            },
+            task: {
+              type: 'choice',
+              question: 'В каком варианте правильно сопоставлены группа споровых растений, место созревания спор и образуемое ими полезное ископаемое?',
+              options: [
+                { id: 'o1', text: 'Древние папоротниковидные, хвощевидные и плауновидные — каменный уголь; современные сфагновые мхи — торф', correct: true },
+                { id: 'o2', text: 'Сфагновые мхи — каменный уголь; плауны и хвощи — известняк и мел', correct: false },
+                { id: 'o3', text: 'У папоротников споры зреют в верхушечных колосках, а у плаунов — на нижней стороне вай', correct: false },
+                { id: 'o4', text: 'У кукушкина льна споры зреют на нижней стороне листьев и образуют горючие сланцы', correct: false }
+              ],
+              explanation: 'Древние древовидные папоротники, хвощи и плауны сформировали залежи каменного угля (~300 млн лет назад), а сфагновые мхи образуют залежи торфа на болотах.'
+            }
+          }
+        ]
+      }
+    ];
+
+    /* =========================================================================
+     * 4. БАЗА ФИНАЛЬНОГО БОССА: 15 СТРОГИХ ШКОЛЬНЫХ ЗАДАНИЙ (ФОРМАТ ФГОС / ВПР)
+     *    Никакого сленга — 100% язык реальной контрольной работы!
+     * ========================================================================= */
+    const EXAM_QUESTIONS = [
+      {
+        id: 'q1',
+        type: 'single',
+        par: '§ 5',
+        topic: 'Первые наземные растения (риниофиты)',
+        question: '1. Какими признаками обладали первые наземные растения — риниофиты?',
+        options: [
+          { id: 'a', text: 'Имели покровную ткань и ризоиды, размножались спорами, но не имели настоящих корней, стеблей и листьев', correct: true },
+          { id: 'b', text: 'Имели хорошо развитые корни, крупные рассечённые листья и семена', correct: false },
+          { id: 'c', text: 'Представляли собой одноклеточные организмы со жгутиками и хроматофором', correct: false },
+          { id: 'd', text: 'Развивали спороносные колоски и подземные зимующие клубни', correct: false }
+        ],
+        rule: 'Риниофиты (420–400 млн лет назад) уже имели покровную ткань от высыхания и примитивную проводящую систему, прикреплялись ризоидами, но настоящих корней, стеблей и листьев у них не было.'
+      },
+      {
+        id: 'q2',
+        type: 'single',
+        par: '§ 5',
+        topic: 'Зависимость споровых от воды',
+        question: '2. Почему большинство высших споровых растений обитает во влажных местах?',
+        options: [
+          { id: 'a', text: 'Для передвижения сперматозоидов к яйцеклетке при оплодотворении необходима капельно-жидкая вода', correct: true },
+          { id: 'b', text: 'Споры образуются в спорангиях исключительно под водой на глубине водоёмов', correct: false },
+          { id: 'c', text: 'У всех высших споровых растений полностью отсутствует покровная ткань', correct: false },
+          { id: 'd', text: 'Фотосинтез в клетках споровых растений протекает только в водной среде', correct: false }
+        ],
+        rule: 'При половом размножении высшим споровым растениям необходима водная среда, чтобы подвижные мужские гаметы (сперматозоиды) доплыли до яйцеклеток.'
+      },
+      {
+        id: 'q3',
+        type: 'single',
+        par: '§ 5',
+        topic: 'Понятия спорофит, гаметофит и спорангий',
+        question: '3. Как называют специальные органы бесполого размножения, в которых у высших споровых растений образуются и созревают споры?',
+        options: [
+          { id: 'a', text: 'Спорангии', correct: true },
+          { id: 'b', text: 'Гаметофиты', correct: false },
+          { id: 'c', text: 'Ризоиды', correct: false },
+          { id: 'd', text: 'Хроматофоры', correct: false }
+        ],
+        rule: 'Споры формируются и созревают в специальных органах бесполого размножения — спорангиях (от греч. «спора» и «ангейон» — сосуд, вместилище).'
+      },
+      {
+        id: 'q4',
+        type: 'single',
+        par: '§ 6',
+        topic: 'Преобладающее поколение у Моховидных',
+        question: '4. Чем жизненный цикл моховидных принципиально отличается от жизненного цикла папоротников, хвощей и плаунов?',
+        options: [
+          { id: 'a', text: 'У моховидных преобладает половое поколение (гаметофит), а спорофит занимает подчинённое положение', correct: true },
+          { id: 'b', text: 'У моховидных отсутствует чередование полового и бесполого поколений', correct: false },
+          { id: 'c', text: 'У моховидных оплодотворение происходит с помощью ветра без участия воды', correct: false },
+          { id: 'd', text: 'У моховидных преобладает древовидный спорофит с развитыми корнями', correct: false }
+        ],
+        rule: 'У моховидных в жизненном цикле доминирует гаметофит (само зелёное листостебельное растение), а спорофит представлен коробочкой на ножке, растущей на женском растении.'
+      },
+      {
+        id: 'q5',
+        type: 'single',
+        par: '§ 6',
+        topic: 'Клеточное строение листа сфагнума',
+        question: '5. Благодаря какой особенности строения мох сфагнум способен впитывать воды в 20–25 раз больше собственной массы?',
+        options: [
+          { id: 'a', text: 'В листьях и стеблях наряду с зелёными клетками имеются крупные прозрачные мёртвые водоносные клетки', correct: true },
+          { id: 'b', text: 'Его длинные ветвистые корни проникают до грунтовых вод на глубину 5 метров', correct: false },
+          { id: 'c', text: 'На верхушках стеблей расположены крупные кувшинообразные коробочки для сбора дождя', correct: false },
+          { id: 'd', text: 'Все клетки листа заполнены густой слизью и кремнезёмом', correct: false }
+        ],
+        rule: 'Каждый лист сфагнума состоит из одного слоя клеток двух типов: узких живых зелёных клеток (фотосинтез) и крупных мёртвых прозрачных водоносных клеток (2/3 поверхности листа).'
+      },
+      {
+        id: 'q6',
+        type: 'single',
+        par: '§ 6',
+        topic: 'Печёночные мхи (риччия)',
+        question: '6. Какое растение относится к группе печёночных мхов и имеет тело в виде вильчаторазветвлённого слоевища?',
+        options: [
+          { id: 'a', text: 'Риччия', correct: true },
+          { id: 'b', text: 'Кукушкин лён', correct: false },
+          { id: 'c', text: 'Сальвиния плавающая', correct: false },
+          { id: 'd', text: 'Асплениум', correct: false }
+        ],
+        rule: 'Риччия — водный представитель печёночных мхов (§ 6), тело которого состоит из вильчаторазветвлённого слоевища (без расчленения на стебель и листья).'
+      },
+      {
+        id: 'q7',
+        type: 'single',
+        par: '§ 6–7',
+        topic: 'Причина разницы в размерах мхов и папоротников',
+        question: '7. Почему даже самые крупные виды мхов не достигают высоты более 80 см, тогда как древовидные папоротники вырастают до 20 м?',
+        options: [
+          { id: 'a', text: 'У мхов нет настоящих корней и слабо развиты проводящие и механические ткани, а у папоротников они хорошо развиты', correct: true },
+          { id: 'b', text: 'В клетках мхов содержится меньше хлорофилла, чем в клетках папоротников', correct: false },
+          { id: 'c', text: 'Папоротники размножаются семенами, а мхи — одноклеточными спорами', correct: false },
+          { id: 'd', text: 'Мхи являются однолетними растениями и отмирают каждую осень', correct: false }
+        ],
+        rule: 'Отсутствие настоящих корней и слабое развитие проводящих и механических тканей ограничивают рост мхов (до 80 см). У папоротников есть корни, развитые проводящие и механические ткани.'
+      },
+      {
+        id: 'q8',
+        type: 'single',
+        par: '§ 7',
+        topic: 'Строение и размножение папоротников',
+        question: '8. Что такое заросток в цикле развития папоротника?',
+        options: [
+          { id: 'a', text: 'Маленькая зелёная пластинка с ризоидами, являющаяся половым поколением (гаметофитом)', correct: true },
+          { id: 'b', text: 'Подземный многолетний побег папоротника с придаточными корнями', correct: false },
+          { id: 'c', text: 'Крупный перисто-рассечённый лист папоротника со спорангиями', correct: false },
+          { id: 'd', text: 'Тонкая ветвящаяся зелёная нить (протонема), развивающаяся из зиготы', correct: false }
+        ],
+        rule: 'Из споры папоротника развивается маленькая зелёная пластинка диаметром несколько миллиметров — заросток (гаметофит), живущий самостоятельно и прикрепляющийся к почве ризоидами.'
+      },
+      {
+        id: 'q9',
+        type: 'single',
+        par: '§ 7',
+        topic: 'Хвощевидные и индикация кислотности почв',
+        question: '9. Обилие хвоща полевого на сельскохозяйственном участке указывает на то, что почва:',
+        options: [
+          { id: 'a', text: 'Имеет повышенную кислотность и нуждается в известковании', correct: true },
+          { id: 'b', text: 'Перенасыщена известью и карбонатом кальция', correct: false },
+          { id: 'c', text: 'Отличается высоким содержанием чернозёмного перегноя и сухостью', correct: false },
+          { id: 'd', text: 'Содержит избыток поваренной соли', correct: false }
+        ],
+        rule: 'По учебнику (§ 7): если на поле много хвощей, значит, почва кислая и для выращивания культурных растений нуждается в известковании.'
+      },
+      {
+        id: 'q10',
+        type: 'single',
+        par: '§ 7',
+        topic: 'Плауновидные и их значение',
+        question: '10. Какой признак характерен для представителей отдела Плауновидные?',
+        options: [
+          { id: 'a', text: 'Многолетние вечнозелёные травы с ползучим стеблем и спороносными колосками на прямостоячих побегах; сухие споры применяют при литье металла', correct: true },
+          { id: 'b', text: 'Весной образуют бурые побеги без хлорофилла, а их стебли пропитаны кремнезёмом', correct: false },
+          { id: 'c', text: 'Лишены настоящих корней и образуют мощные залежи болотного торфа', correct: false },
+          { id: 'd', text: 'Формируют спорангии на нижней стороне крупных рассечённых листьев — вай', correct: false }
+        ],
+        rule: 'Плауны — вечнозелёные травянистые растения (чаще в сосновых лесах) с ползучим стеблем и спороносными колосками; порошком из их спор обсыпают формы при литье металла.'
+      },
+      {
+        id: 'q11',
+        type: 'multi',
+        par: '§ 6',
+        topic: 'Выбор 3 признаков мха сфагнума (формат ВПР)',
+        question: '11. Выберите ТРИ верных признака, характерных для белого мха сфагнума:',
+        options: [
+          { id: 'm1', text: 'Взрослое растение не имеет ризоидов', correct: true },
+          { id: 'm2', text: 'Листья состоят из живых зелёных и мёртвых водоносных клеток', correct: true },
+          { id: 'm3', text: 'Выделяет бактерицидное вещество сфагнол и при отмирании образует торф', correct: true },
+          { id: 'm4', text: 'Имеет мощное подземное корневище с придаточными корнями', correct: false },
+          { id: 'm5', text: 'В жизненном цикле преобладает бесполое поколение — спорофит', correct: false },
+          { id: 'm6', text: 'Споры созревают в бурых бугорках на нижней стороне листьев', correct: false }
+        ],
+        rule: 'Три ключевых паспорта сфагнума (§ 6): 1) нет ризоидов; 2) два типа клеток в листе (зелёные + мёртвые водоносные); 3) выделяет антисептик сфагнол и образует торф.'
+      },
+      {
+        id: 'q12',
+        type: 'multi',
+        par: '§ 7',
+        topic: 'Выбор 3 отличий папоротников от мхов (формат ВПР)',
+        question: '12. Выберите ТРИ признака усложнения папоротников, отличающих их от моховидных:',
+        options: [
+          { id: 'm1', text: 'Появление настоящих корней (придаточных, отходящих от корневища)', correct: true },
+          { id: 'm2', text: 'Хорошо развитые проводящие и механические ткани', correct: true },
+          { id: 'm3', text: 'Преобладание бесполого поколения (спорофита) в жизненном цикле', correct: true },
+          { id: 'm4', text: 'Полная независимость полового размножения (оплодотворения) от воды', correct: false },
+          { id: 'm5', text: 'Размножение семенами, развивающимися внутри плода', correct: false },
+          { id: 'm6', text: 'Отсутствие расчленения тела на вегетативные органы (слоевище)', correct: false }
+        ],
+        rule: 'Усложнение папоротников по сравнению с мхами: 1) настоящие корни; 2) развитые проводящие и механические ткани; 3) доминирование спорофита в жизненном цикле (но оплодотворение всё ещё зависит от воды!).'
+      },
+      {
+        id: 'q13',
+        type: 'multi',
+        par: '§ 5–7',
+        topic: 'Общие признаки всех высших споровых (формат ВПР)',
+        question: '13. Выберите ТРИ признака, которые являются ОБЩИМИ для мха кукушкина льна, папоротника и хвоща полевого:',
+        options: [
+          { id: 'm1', text: 'Бесполое размножение осуществляется с помощью спор', correct: true },
+          { id: 'm2', text: 'В жизненном цикле закономерно чередуются спорофит и гаметофит', correct: true },
+          { id: 'm3', text: 'Для оплодотворения необходима капельно-жидкая водная среда', correct: true },
+          { id: 'm4', text: 'Наличие настоящих корней и подземного побега — корневища', correct: false },
+          { id: 'm5', text: 'Доминирование полового поколения (гаметофита) в жизненном цикле', correct: false },
+          { id: 'm6', text: 'Образование залежей каменного угля в палеозойскую эру', correct: false }
+        ],
+        rule: 'Общее для ВСЕХ высших споровых (включая мхи): размножение спорами, чередование спорофита и гаметофита и необходимость воды для оплодотворения. Корневище, доминирование спорофита и уголь к мхам не относятся!'
+      },
+      {
+        id: 'q14',
+        type: 'sequence',
+        par: '§ 6',
+        topic: 'Последовательность цикла развития мха кукушкин лён',
+        question: '14. Установите правильную последовательность процессов в цикле развития мха кукушкин лён, начиная с прорастания споры:',
+        items: [
+          { id: 's1', text: 'Образование тонкой ветвящейся зелёной нити — предростка (протонемы)' },
+          { id: 's2', text: 'Развитие из почек предростка мужских и женских листостебельных растений (гаметофитов)' },
+          { id: 's3', text: 'Передвижение сперматозоидов к яйцеклетке в капле дождевой воды и слияние гамет' },
+          { id: 's4', text: 'Образование зиготы на верхушке женского растения' },
+          { id: 's5', text: 'Развитие коробочки на ножке (спорофита) и созревание в ней спор' }
+        ],
+        correctOrder: ['s1', 's2', 's3', 's4', 's5'],
+        rule: 'Цикл мха (§ 6): Спора → Предросток (нить) → Мужские и женские гаметофиты → Оплодотворение в воде → Зигота → Коробочка на ножке (спорофит) со спорами.'
+      },
+      {
+        id: 'q15',
+        type: 'sequence',
+        par: '§ 7',
+        topic: 'Последовательность цикла развития папоротника',
+        question: '15. Установите правильную последовательность стадий в жизненном цикле папоротника, начиная с созревания спор на взрослом растении:',
+        items: [
+          { id: 'p1', text: 'Созревание спор в спорангиях на нижней стороне листа (вайи) и их рассеивание' },
+          { id: 'p2', text: 'Прорастание споры в маленькую зелёную пластинку с ризоидами — заросток (гаметофит)' },
+          { id: 'p3', text: 'Образование сперматозоидов и яйцеклеток на нижней стороне заростка' },
+          { id: 'p4', text: 'Оплодотворение в капельке росы под заростком и образование зиготы' },
+          { id: 'p5', text: 'Развитие зародыша и формирование взрослого листостебельного папоротника (спорофита)' }
+        ],
+        correctOrder: ['p1', 'p2', 'p3', 'p4', 'p5'],
+        rule: 'Цикл папоротника (§ 7): Спорангии снизу вайи → Спора → Заросток (зелёная пластинка-гаметофит) → Гаметы снизу заростка → Оплодотворение в росе и зигота → Зародыш → Взрослый папоротник (спорофит).'
+      }
+    ];
+
+    /* =========================================================================
+     * 5. ХРАНЕНИЕ ПРОГРЕССА, ПРОВЕРОЧНЫЙ ХЭШ ПАПЫ И СОСТОЯНИЕ ПРИЛОЖЕНИЯ
+     * ========================================================================= */
+    const STORAGE_KEY = 'obj420_vanya_progress_v1';
+
+    function getDefaultProgress() {
+      return {
+        xp: 0,
+        streak: 0,
+        maxStreak: 0,
+        clearedSectors: {}, // { s1: { mistakes: 0, clearedAt: ts }, ... }
+        parentBypassUsed: false,
+        lastExam: null // { score, total, pct, grade, timeStr, clearedCount, bypass, missedTopics, verifyCode }
+      };
+    }
+
+    function loadProgress() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return getDefaultProgress();
+        const parsed = JSON.parse(raw);
+        return Object.assign(getDefaultProgress(), parsed);
+      } catch (e) {
+        return getDefaultProgress();
+      }
+    }
+
+    function saveProgress() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(APP.progress));
+      } catch (e) {}
+    }
+
+    // Детерминированный проверочный код отчёта (защита от ручного исправления цифр в сообщении ТГ)
+    function computeVerifyCode(score, clearedCount, bypassUsed, timeStr) {
+      const cleanTime = String(timeStr || '00:00').trim();
+      const payload = `VANYA420|S:${Number(score)}|C:${Number(clearedCount)}|B:${bypassUsed ? 1 : 0}|T:${cleanTime}`;
+      let h1 = 0x811c9dc5;
+      for (let i = 0; i < payload.length; i++) {
+        h1 ^= payload.charCodeAt(i);
+        h1 = Math.imul(h1, 0x01000193) >>> 0;
+      }
+      const hex = h1.toString(16).toUpperCase().padStart(8, '0');
+      const chk = ((Number(score) * 7 + Number(clearedCount) * 13 + (bypassUsed ? 9 : 3)) % 90 + 10);
+      return `VN-${hex.slice(0, 4)}-${chk}`;
+    }
+
+    function shuffleArray(arr) {
+      const copy = arr.slice();
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = copy[i];
+        copy[i] = copy[j];
+        copy[j] = tmp;
+      }
+      return copy;
+    }
+
+    function formatDuration(seconds) {
+      const sec = Math.max(0, Math.floor(seconds));
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    const APP = {
+      progress: loadProgress(),
+      screen: 'hub', // 'hub' | 'sector' | 'sectorDone' | 'exam' | 'examResult'
+      session: null,
+      examSession: null,
+      examTimerInterval: null
+    };
+
+    /* =========================================================================
+     * 6. UI-УТИЛИТЫ (УВЕДОМЛЕНИЯ, МОДАЛКИ, КОПИРОВАНИЕ В БУФЕР)
+     * ========================================================================= */
+    let toastTimer = null;
+    function showToast(message, isDanger = false) {
+      const container = document.getElementById('toast-container');
+      const box = document.getElementById('toast-box');
+      if (!container || !box) return;
+      box.textContent = message;
+      box.className = isDanger
+        ? 'bg-[#2a1215] border border-red-500/70 text-red-100 px-4 py-3 rounded-xl shadow-2xl text-sm font-medium text-center'
+        : 'bg-bunker-elevated border border-emerald-500/70 text-emerald-100 px-4 py-3 rounded-xl shadow-2xl text-sm font-medium text-center';
+      container.classList.remove('opacity-0', 'translate-y-3');
+      container.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        container.classList.remove('opacity-100', 'translate-y-0');
+        container.classList.add('opacity-0', 'translate-y-3');
+      }, 2800);
+    }
+
+    function openModal(htmlContent) {
+      const backdrop = document.getElementById('modal-backdrop');
+      const content = document.getElementById('modal-content');
+      if (!backdrop || !content) return;
+      content.innerHTML = htmlContent;
+      backdrop.classList.remove('hidden');
+      backdrop.classList.add('flex');
+    }
+
+    function closeModal() {
+      const backdrop = document.getElementById('modal-backdrop');
+      if (!backdrop) return;
+      backdrop.classList.add('hidden');
+      backdrop.classList.remove('flex');
+    }
+
+    document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-backdrop') closeModal();
+    });
+
+    function copyTextSafe(text) {
+      try {
+        const helper = document.getElementById('clipboard-helper');
+        helper.value = text;
+        helper.select();
+        helper.setSelectionRange(0, text.length);
+        const ok = document.execCommand('copy');
+        if (ok) return true;
+      } catch (e) {}
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+        return true;
+      }
+      return false;
+    }
+
+    /* =========================================================================
+     * 7. РЕНДЕР ШАПКИ (HUD) И ГЛАВНОГО ШТАБА
+     * ========================================================================= */
+    function getClearedCount() {
+      return SECTORS.filter(s => Boolean(APP.progress.clearedSectors[s.id])).length;
+    }
+
+    function isSectorUnlocked(idx) {
+      if (APP.progress.parentBypassUsed) return true;
+      if (idx === 0) return true;
+      const prevSector = SECTORS[idx - 1];
+      return Boolean(APP.progress.clearedSectors[prevSector.id]);
+    }
+
+    function isBossUnlocked() {
+      return APP.progress.parentBypassUsed || getClearedCount() === SECTORS.length;
+    }
+
+    function renderHUD() {
+      const header = document.getElementById('hud-header');
+      const cleared = getClearedCount();
+      const pct = Math.round((cleared / SECTORS.length) * 100);
+
+      header.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            ${APP.screen !== 'hub' ? `
+              <button onclick="goHome()" class="shrink-0 w-9 h-9 rounded-xl bg-bunker-elevated border border-bunker-border flex items-center justify-center text-bunker-text active:scale-95 transition" title="В штаб">
+                ←
+              </button>
+            ` : `
+              <div class="shrink-0 w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-mono text-xs font-bold">
+                420
+              </div>
+            `}
+            <div class="truncate">
+              <div class="font-mono text-[11px] tracking-wider text-emerald-400 font-bold truncate">
+                ОПЕРАТИВНИК: ИГОРЬ [ВАНЯ]
+              </div>
+              <div class="text-xs text-bunker-muted truncate">
+                Биология 7 кл. • § 5–7 • Допуск ${cleared}/${SECTORS.length}
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="openCheatSheetModal()" class="px-2.5 py-1.5 rounded-xl bg-bunker-elevated border border-bunker-border text-xs font-mono text-amber-300 hover:border-amber-500/50 active:scale-95 transition">
+              📋 Шпора
+            </button>
+            <div class="px-2.5 py-1.5 rounded-xl bg-bunker-elevated border border-bunker-border text-xs font-mono text-emerald-300">
+              🔥 ${APP.progress.streak}
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-2.5 w-full h-1.5 bg-bunker-elevated rounded-full overflow-hidden">
+          <div class="h-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all duration-500" style="width: ${pct}%"></div>
+        </div>
+      `;
+    }
+
+    function goHome() {
+      TG.hapticTap();
+      if (APP.examTimerInterval) {
+        clearInterval(APP.examTimerInterval);
+        APP.examTimerInterval = null;
+      }
+      APP.screen = 'hub';
+      APP.session = null;
+      APP.examSession = null;
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function renderHub() {
+      const main = document.getElementById('main-view');
+      const clearedCount = getClearedCount();
+      const bossReady = isBossUnlocked();
+      const lastExam = APP.progress.lastExam;
+
+      const sectorsHtml = SECTORS.map((sec, idx) => {
+        const unlocked = isSectorUnlocked(idx);
+        const clearedInfo = APP.progress.clearedSectors[sec.id];
+        const statusBadge = clearedInfo
+          ? `<span class="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px]">ЗАЧИЩЕН</span>`
+          : unlocked
+            ? `<span class="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono text-[10px]">ОТКРЫТ</span>`
+            : `<span class="px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-400 font-mono text-[10px]">ЗАКРЫТ 🔒</span>`;
+
+        return `
+          <button
+            onclick="${unlocked ? `startSector('${sec.id}')` : `lockedSectorNotice(${idx})`}"
+            class="w-full text-left rounded-2xl p-4 border transition-all duration-200 ${
+              clearedInfo
+                ? 'bg-bunker-card border-emerald-500/40 hover:border-emerald-400'
+                : unlocked
+                  ? 'bg-bunker-card border-amber-500/50 hover:border-amber-400 glow-green'
+                  : 'bg-[#0f1511] border-bunker-border opacity-65'
+            } active:scale-[0.99]"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-start gap-3">
+                <div class="w-11 h-11 rounded-xl bg-bunker-elevated border border-bunker-border flex items-center justify-center text-xl shrink-0">
+                  ${sec.icon}
+                </div>
+                <div>
+                  <div class="flex items-center flex-wrap gap-2 mb-1">
+                    <span class="font-mono text-[11px] text-bunker-muted">${sec.code}</span>
+                    ${statusBadge}
+                  </div>
+                  <h3 class="font-bold text-[16px] text-bunker-text leading-snug">${sec.title}</h3>
+                  <p class="text-xs text-bunker-muted mt-1 leading-relaxed">${sec.subtitle}</p>
+                  ${clearedInfo ? `
+                    <div class="mt-2 font-mono text-[11px] text-emerald-400/90">
+                      ✓ Блоков: ${sec.blocks.length} • Ошибок с 1-й попытки: ${clearedInfo.mistakes}
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+              <div class="text-bunker-muted text-lg shrink-0 mt-1">${unlocked ? '›' : '🔒'}</div>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      main.innerHTML = `
+        <div class="animate-in space-y-4">
+          <!-- Вводная карточка брифинга для Вани -->
+          <div class="rounded-2xl bg-gradient-to-br from-[#16241b] to-[#111813] border border-emerald-500/30 p-4">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <span class="font-mono text-[11px] text-emerald-400 font-bold tracking-wider">● ОБЪЕКТ-420 // ВЫХОД НА ПОВЕРХНОСТЬ</span>
+              <span class="font-mono text-[11px] text-amber-300">${APP.progress.xp} XP</span>
+            </div>
+            <p class="text-sm text-bunker-text leading-relaxed">
+              Ваня, задача простая: разобрать <b>§ 5, § 6 и § 7</b> учебника Пасечника без тупой зубрёжки. Сначала включаем логику на развед-вопросе, затем схватываем механику и <b>строгий пароль для контрольной</b>.
+            </p>
+            <div class="mt-3 grid grid-cols-2 gap-2">
+              <button onclick="openCheatSheetModal()" class="py-2.5 px-3 rounded-xl bg-bunker-elevated border border-bunker-border text-xs font-semibold text-amber-200 hover:border-amber-400/50 active:scale-95 transition">
+                📋 Сводная шпора (§5–7)
+              </button>
+              <button onclick="openAntiConfusionTip()" class="py-2.5 px-3 rounded-xl bg-bunker-elevated border border-bunker-border text-xs font-semibold text-emerald-200 hover:border-emerald-400/50 active:scale-95 transition">
+                🧠 Как не перепутать слова
+              </button>
+            </div>
+          </div>
+
+          <!-- Список 4 учебных секторов -->
+          <div class="space-y-3">
+            ${sectorsHtml}
+          </div>
+
+          <!-- Финальный БОСС: Школьная контрольная -->
+          <div class="pt-1">
+            <button
+              onclick="${bossReady ? 'startBossExam()' : 'lockedBossNotice()'}"
+              class="w-full text-left rounded-2xl p-4 border-2 transition-all duration-200 ${
+                bossReady
+                  ? 'bg-gradient-to-r from-[#261a0b] to-[#1a150e] border-amber-500 hover:border-amber-400 shadow-lg shadow-amber-950/30'
+                  : 'bg-[#121613] border-bunker-border opacity-70'
+              } active:scale-[0.99]"
+            >
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-start gap-3">
+                  <div class="w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-2xl shrink-0">
+                    🎯
+                  </div>
+                  <div>
+                    <div class="flex items-center gap-2 mb-1">
+                      <span class="font-mono text-[11px] text-amber-400 font-bold">ФИНАЛЬНЫЙ БОСС // ФГОС + ВПР</span>
+                      ${bossReady
+                        ? `<span class="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-200 font-mono text-[10px]">ДОПУСК ОТКРЫТ</span>`
+                        : `<span class="px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-400 font-mono text-[10px]">НУЖНО ${SECTORS.length - clearedCount} СЕКТ.</span>`
+                      }
+                    </div>
+                    <h3 class="font-bold text-[17px] text-amber-100">Симулятор школьной контрольной (15 заданий)</h3>
+                    <p class="text-xs text-bunker-muted mt-1 leading-relaxed">
+                      Никаких подсказок и игровых метафор — точная копия проверочной работы в классе (выбор 1 из 4, 3 из 6 и цепочки циклов) + отчёт для папы.
+                    </p>
+                    ${lastExam ? `
+                      <div class="mt-2.5 inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/35 border border-amber-500/30 font-mono text-xs text-amber-300">
+                        Лучший результат: ${lastExam.score}/${lastExam.total} (${lastExam.pct}%) • Оценка «${lastExam.grade}»
+                      </div>
+                    ` : ''}
+                  </div>
+                </div>
+                <div class="text-amber-400 text-xl shrink-0 mt-1">${bossReady ? '▶' : '🔒'}</div>
+              </div>
+            </button>
+          </div>
+
+          ${lastExam ? `
+            <button onclick="viewLastExamReport()" class="w-full py-3 rounded-xl bg-bunker-elevated border border-emerald-500/40 text-sm font-semibold text-emerald-300 active:scale-98 transition">
+              📤 Открыть последний отчёт для отправки папе (${lastExam.verifyCode})
+            </button>
+          ` : ''}
+
+          <!-- Нижняя сервисная панель (для папы и настройки ТГ) -->
+          <div class="pt-3 pb-4 flex items-center justify-between text-xs text-bunker-muted border-t border-bunker-border/60">
+            <button onclick="openParentModal()" class="underline decoration-dotted hover:text-bunker-text py-1">
+              ⚙️ Панель папы / Проверить код
+            </button>
+            <button onclick="toggleSound()" class="font-mono hover:text-bunker-text py-1">
+              ${TG.soundEnabled ? '🔊 Звук: ВКЛ' : '🔇 Звук: ВЫКЛ'}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function lockedSectorNotice(idx) {
+      TG.hapticError();
+      const prevTitle = SECTORS[idx - 1]?.code || 'предыдущий сектор';
+      showToast(`Сначала зачисти без ошибок ${prevTitle}!`, true);
+    }
+
+    function lockedBossNotice() {
+      TG.hapticError();
+      showToast('Контрольная откроется после зачистки всех 4 секторов!', true);
+    }
+
+    function toggleSound() {
+      TG.soundEnabled = !TG.soundEnabled;
+      showToast(TG.soundEnabled ? 'Звуковые сигналы включены' : 'Звуковые сигналы отключены');
+      render();
+    }
+
+    /* =========================================================================
+     * 8. ДВИЖОК ПРОХОЖДЕНИЯ СЕКТОРА (ВЫЗОВ → БРИФИНГ → ПРОВЕРКА → КАРАНТИН)
+     * ========================================================================= */
+    function startSector(sectorId) {
+      const sector = SECTORS.find(s => s.id === sectorId);
+      if (!sector) return;
+      TG.hapticTap();
+
+      APP.screen = 'sector';
+      APP.session = {
+        sectorId: sector.id,
+        blockIdx: 0,
+        // Если у блока есть hook, начинаем с 'hook', иначе сразу с 'briefing'
+        stage: sector.blocks[0].hook ? 'hook' : 'briefing',
+        hookAnswered: null, // { selectedId, isCorrect }
+        taskAnswered: null, // { isCorrect, explanation }
+        chainSelected: [],  // для задач типа 'chain'
+        chainPool: [],
+        mistakesFirstTry: 0,
+        quarantineQueue: [], // массив { topic, task }
+        inQuarantine: false,
+        quarantineTotal: 0
+      };
+      prepareTaskOptions();
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function getCurrentBlock() {
+      const s = APP.session;
+      if (!s) return null;
+      if (s.inQuarantine) {
+        return s.quarantineQueue[0] || null;
+      }
+      const sector = SECTORS.find(sec => sec.id === s.sectorId);
+      return sector ? sector.blocks[s.blockIdx] : null;
+    }
+
+    function prepareTaskOptions() {
+      const s = APP.session;
+      if (!s) return;
+      const block = getCurrentBlock();
+      if (!block) return;
+
+      s.hookAnswered = null;
+      s.taskAnswered = null;
+      s.chainSelected = [];
+
+      if (!s.inQuarantine && block.hook && s.stage === 'hook') {
+        s.shuffledHookOptions = shuffleArray(block.hook.options);
+      }
+      if (block.task) {
+        if (block.task.type === 'choice') {
+          s.shuffledTaskOptions = shuffleArray(block.task.options);
+        } else if (block.task.type === 'chain') {
+          s.chainPool = shuffleArray(block.task.items);
+        }
+      }
+    }
+
+    function answerHook(optionId) {
+      const s = APP.session;
+      const block = getCurrentBlock();
+      if (!s || !block || s.hookAnswered) return;
+
+      const opt = block.hook.options.find(o => o.id === optionId);
+      if (!opt) return;
+
+      if (opt.correct) {
+        TG.hapticSuccess();
+      } else {
+        TG.hapticTap(); // На развед-вопросе ДО теории не штрафуем, а включаем интерес!
+      }
+
+      s.hookAnswered = {
+        selectedId: optionId,
+        isCorrect: opt.correct
+      };
+      render();
+    }
+
+    function goToBriefing() {
+      const s = APP.session;
+      if (!s) return;
+      TG.hapticTap();
+      s.stage = 'briefing';
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function goToTask() {
+      const s = APP.session;
+      if (!s) return;
+      TG.hapticTap();
+      s.stage = 'task';
+      prepareTaskOptions();
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function answerChoiceTask(optionId) {
+      const s = APP.session;
+      const block = getCurrentBlock();
+      if (!s || !block || s.taskAnswered) return;
+
+      const opt = block.task.options.find(o => o.id === optionId);
+      if (!opt) return;
+
+      processTaskResult(opt.correct, optionId);
+    }
+
+    function tapChainItem(itemId) {
+      const s = APP.session;
+      if (!s || s.taskAnswered) return;
+      TG.hapticTap();
+
+      const idxInSelected = s.chainSelected.indexOf(itemId);
+      if (idxInSelected !== -1) {
+        s.chainSelected.splice(idxInSelected, 1);
+      } else {
+        s.chainSelected.push(itemId);
+      }
+      render();
+    }
+
+    function submitChainTask() {
+      const s = APP.session;
+      const block = getCurrentBlock();
+      if (!s || !block || s.taskAnswered) return;
+
+      const expected = block.task.correctOrder;
+      if (s.chainSelected.length !== expected.length) {
+        showToast('Выбери все плашки по порядку!', true);
+        return;
+      }
+
+      const isCorrect = expected.every((id, idx) => s.chainSelected[idx] === id);
+      processTaskResult(isCorrect, null);
+    }
+
+    function processTaskResult(isCorrect, selectedOptionId) {
+      const s = APP.session;
+      const block = getCurrentBlock();
+
+      if (isCorrect) {
+        TG.hapticSuccess();
+        APP.progress.xp += s.inQuarantine ? 10 : 25;
+        APP.progress.streak += 1;
+        if (APP.progress.streak > APP.progress.maxStreak) {
+          APP.progress.maxStreak = APP.progress.streak;
+        }
+      } else {
+        TG.hapticError();
+        APP.progress.streak = 0;
+        if (!s.inQuarantine) {
+          s.mistakesFirstTry += 1;
+          s.quarantineQueue.push({
+            id: block.id + '_q',
+            topic: block.topic,
+            briefing: block.briefing,
+            task: block.task
+          });
+        } else {
+          // Если снова ошибся в карантине — отправляем карточку в конец очереди карантина
+          s.quarantineQueue.push({
+            id: block.id,
+            topic: block.topic,
+            briefing: block.briefing,
+            task: block.task
+          });
+        }
+      }
+
+      s.taskAnswered = {
+        isCorrect,
+        selectedOptionId,
+        explanation: block.task.explanation
+      };
+      saveProgress();
+      render();
+    }
+
+    function nextSectorStep() {
+      const s = APP.session;
+      if (!s) return;
+      TG.hapticTap();
+
+      const sector = SECTORS.find(sec => sec.id === s.sectorId);
+
+      if (s.inQuarantine) {
+        // Удаляем текущую отработанную карточку из головы очереди
+        s.quarantineQueue.shift();
+        if (s.quarantineQueue.length === 0) {
+          finishSector();
+          return;
+        }
+        s.stage = 'task';
+        prepareTaskOptions();
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      // Переход к следующему штатному блоку
+      if (s.blockIdx + 1 < sector.blocks.length) {
+        s.blockIdx += 1;
+        const nextBlock = sector.blocks[s.blockIdx];
+        s.stage = nextBlock.hook ? 'hook' : 'briefing';
+        prepareTaskOptions();
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (s.quarantineQueue.length > 0) {
+        // Переход в режим КАРАНТИНА ОШИБОК
+        s.inQuarantine = true;
+        s.quarantineTotal = s.quarantineQueue.length;
+        s.stage = 'task';
+        prepareTaskOptions();
+        showToast('Карантин ошибок: добей промахи без подсказок!', true);
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        finishSector();
+      }
+    }
+
+    function finishSector() {
+      const s = APP.session;
+      if (!s) return;
+      TG.hapticSuccess();
+
+      const prev = APP.progress.clearedSectors[s.sectorId];
+      if (!prev || s.mistakesFirstTry < prev.mistakes) {
+        APP.progress.clearedSectors[s.sectorId] = {
+          mistakes: s.mistakesFirstTry,
+          clearedAt: Date.now()
+        };
+      }
+      APP.progress.xp += 50;
+      saveProgress();
+      APP.screen = 'sectorDone';
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function renderSector() {
+      const main = document.getElementById('main-view');
+      const s = APP.session;
+      const sector = SECTORS.find(sec => sec.id === s.sectorId);
+      const block = getCurrentBlock();
+      if (!sector || !block) return;
+
+      const progressPct = s.inQuarantine
+        ? 100
+        : Math.round(((s.blockIdx + (s.stage === 'task' ? 0.7 : 0.3)) / sector.blocks.length) * 100);
+
+      // Верхний статус-бар внутри сектора
+      const topBar = s.inQuarantine
+        ? `
+          <div class="rounded-xl bg-red-950/50 border border-red-500/50 px-3.5 py-2.5 flex items-center justify-between">
+            <span class="font-mono text-xs text-red-300 font-bold">☣ КАРАНТИН ОШИБОК (ДОБИВАНИЕ)</span>
+            <span class="font-mono text-xs text-red-200">Осталось: ${s.quarantineQueue.length}</span>
+          </div>
+        `
+        : `
+          <div class="flex items-center justify-between text-xs font-mono text-bunker-muted">
+            <span>${sector.code} • Узел ${s.blockIdx + 1}/${sector.blocks.length}</span>
+            <span>${progressPct}%</span>
+          </div>
+          <div class="w-full h-1.5 bg-bunker-elevated rounded-full overflow-hidden">
+            <div class="h-full bg-emerald-500 transition-all duration-300" style="width: ${progressPct}%"></div>
+          </div>
+        `;
+
+      let stageHtml = '';
+
+      // ЭТАП 1: РАЗВЕД-ВЫЗОВ ДО ТЕОРИИ (Productive Failure)
+      if (s.stage === 'hook' && block.hook) {
+        const ans = s.hookAnswered;
+        const optsHtml = s.shuffledHookOptions.map(opt => {
+          let btnCls = 'bg-bunker-elevated border-bunker-border text-bunker-text hover:border-amber-400/60';
+          if (ans) {
+            if (opt.correct) {
+              btnCls = 'bg-emerald-950/70 border-emerald-500 text-emerald-100';
+            } else if (ans.selectedId === opt.id) {
+              btnCls = 'bg-amber-950/60 border-amber-500 text-amber-100';
+            } else {
+              btnCls = 'bg-bunker-elevated/50 border-bunker-border opacity-55';
+            }
+          }
+          return `
+            <button
+              onclick="answerHook('${opt.id}')"
+              ${ans ? 'disabled' : ''}
+              class="w-full text-left p-3.5 rounded-xl border text-sm leading-snug transition active:scale-[0.99] ${btnCls}"
+            >
+              ${opt.text}
+            </button>
+          `;
+        }).join('');
+
+        stageHtml = `
+          <div class="rounded-2xl bg-bunker-card border border-amber-500/40 p-4 space-y-4 animate-in">
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 font-mono text-[11px] text-amber-300 font-bold">
+              ⚡ ШАГ 1/3 • ИНЖЕНЕРНЫЙ ВЫЗОВ (ВКЛЮЧАЕМ ГОЛОВУ)
+            </div>
+            <div class="text-xs text-bunker-muted font-mono">${block.topic}</div>
+            <h2 class="text-[16px] font-bold text-bunker-text leading-relaxed">
+              ${block.hook.question}
+            </h2>
+            <div class="space-y-2.5">
+              ${optsHtml}
+            </div>
+
+            ${ans ? `
+              <div class="rounded-xl bg-emerald-950/40 border border-emerald-500/40 p-3.5 text-sm text-emerald-100 leading-relaxed animate-in">
+                <div class="font-mono text-xs text-emerald-400 font-bold mb-1">
+                  ${ans.isCorrect ? '✓ ТОЧНЫЙ РАСЧЁТ!' : '💡 РАЗБОР СИТУАЦИИ:'}
+                </div>
+                ${block.hook.insight}
+              </div>
+              <button onclick="goToBriefing()" class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm tracking-wide active:scale-98 transition">
+                Открыть схему и пароль для контрольной →
+              </button>
+            ` : `
+              <p class="text-xs text-bunker-muted text-center">
+                Прикинь по логике — за ошибку здесь штраф не ставится
+              </p>
+            `}
+          </div>
+        `;
+      }
+
+      // ЭТАП 2: БРИФИНГ (ЧЁТКОЕ РАЗДЕЛЕНИЕ АНАЛОГИИ И УЧЕБНИКА ПАСЕЧНИКА)
+      else if (s.stage === 'briefing') {
+        const br = block.briefing;
+        const rootsHtml = (br.roots || []).map(r => `
+          <li class="flex items-start gap-2 text-xs text-emerald-200 leading-relaxed">
+            <span class="text-emerald-400 font-bold mt-0.5">▸</span>
+            <span>${r}</span>
+          </li>
+        `).join('');
+
+        stageHtml = `
+          <div class="rounded-2xl bg-bunker-card border border-bunker-border p-4 space-y-4 animate-in">
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 font-mono text-[11px] text-emerald-300 font-bold">
+              📡 ШАГ 2/3 • РАЗБОР МЕХАНИКИ И ТЕРМИНОВ
+            </div>
+            <h2 class="text-[16px] font-bold text-bunker-text">${block.topic}</h2>
+
+            ${br.diagram && DIAGRAMS[br.diagram] ? `
+              <div class="my-1">
+                ${DIAGRAMS[br.diagram]}
+              </div>
+            ` : ''}
+
+            <!-- Янтарный блок: ТОЛЬКО полевая аналогия для понимания физики -->
+            <div class="rounded-xl bg-amber-950/30 border border-amber-500/40 p-3.5">
+              <div class="font-mono text-[10.5px] text-amber-400 font-bold tracking-wider mb-1">
+                🔦 ПОЛЕВАЯ АНАЛОГИЯ (КАК ЭТО ПОНЯТЬ НА ПАЛЬЦАХ — НЕ ПИСАТЬ В ТЕТРАДЬ)
+              </div>
+              <p class="text-sm text-amber-100/95 leading-relaxed">${br.analogy}</p>
+            </div>
+
+            <!-- Изумрудный блок: СТРОГИЙ УЧЕБНИК ПАСЕЧНИКА -->
+            <div class="rounded-xl bg-emerald-950/35 border-2 border-emerald-500/60 p-3.5 space-y-3">
+              <div class="font-mono text-[10.5px] text-emerald-400 font-bold tracking-wider">
+                🎓 ПАРОЛЬ ДЛЯ КОНТРОЛЬНОЙ (ТАК ПИШЕМ УЧИТЕЛЮ ПО ПАСЕЧНИКУ)
+              </div>
+              <p class="text-[14.5px] text-bunker-text leading-relaxed">${br.schoolRule}</p>
+
+              ${rootsHtml ? `
+                <div class="pt-2.5 border-t border-emerald-500/25">
+                  <div class="font-mono text-[10px] text-emerald-400/90 mb-1.5">ДЕШИФРАТОР ТЕРМИНОВ:</div>
+                  <ul class="space-y-1">${rootsHtml}</ul>
+                </div>
+              ` : ''}
+            </div>
+
+            <button onclick="goToTask()" class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm tracking-wide active:scale-98 transition">
+              Проверить узел на прочность →
+            </button>
+          </div>
+        `;
+      }
+
+      // ЭТАП 3: БОЕВАЯ ПРОВЕРКА ПОНИМАНИЯ (СТРОГИЕ ШКОЛЬНЫЕ ФОРМУЛИРОВКИ)
+      else if (s.stage === 'task') {
+        const t = block.task;
+        const ans = s.taskAnswered;
+
+        let interactionHtml = '';
+        if (t.type === 'choice') {
+          interactionHtml = `
+            <div class="space-y-2.5">
+              ${s.shuffledTaskOptions.map(opt => {
+                let cls = 'bg-bunker-elevated border-bunker-border text-bunker-text hover:border-emerald-400/60';
+                if (ans) {
+                  if (opt.correct) {
+                    cls = 'bg-emerald-950/80 border-emerald-500 text-emerald-100 font-semibold';
+                  } else if (ans.selectedOptionId === opt.id) {
+                    cls = 'bg-red-950/80 border-red-500 text-red-100';
+                  } else {
+                    cls = 'bg-bunker-elevated/40 border-bunker-border opacity-50';
+                  }
+                }
+                return `
+                  <button
+                    onclick="answerChoiceTask('${opt.id}')"
+                    ${ans ? 'disabled' : ''}
+                    class="w-full text-left p-3.5 rounded-xl border text-sm leading-snug transition active:scale-[0.99] ${cls}"
+                  >
+                    ${opt.text}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          `;
+        } else if (t.type === 'chain') {
+          const selectedItems = s.chainSelected.map((id, idx) => {
+            const item = t.items.find(i => i.id === id);
+            return `
+              <button
+                onclick="tapChainItem('${id}')"
+                ${ans ? 'disabled' : ''}
+                class="w-full text-left px-3 py-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/60 text-xs sm:text-sm text-emerald-100 flex items-center gap-2.5 active:scale-[0.99]"
+              >
+                <span class="w-6 h-6 rounded-lg bg-emerald-500 text-black font-mono font-bold text-xs flex items-center justify-center shrink-0">${idx + 1}</span>
+                <span class="leading-snug">${item ? item.text : ''}</span>
+              </button>
+            `;
+          }).join('');
+
+          const remainingItems = s.chainPool
+            .filter(item => !s.chainSelected.includes(item.id))
+            .map(item => `
+              <button
+                onclick="tapChainItem('${item.id}')"
+                ${ans ? 'disabled' : ''}
+                class="w-full text-left px-3.5 py-2.5 rounded-xl bg-bunker-elevated border border-bunker-border hover:border-amber-400/50 text-xs sm:text-sm text-bunker-text leading-snug active:scale-[0.99]"
+              >
+                + ${item.text}
+              </button>
+            `).join('');
+
+          interactionHtml = `
+            <div class="space-y-3">
+              <div class="rounded-xl bg-[#0d1410] border border-dashed border-emerald-500/40 p-3 min-h-[86px] space-y-2">
+                <div class="font-mono text-[10px] text-emerald-400">СОБРАННАЯ ЦЕПОЧКА (нажми на плашку, чтобы убрать):</div>
+                ${selectedItems || `<div class="text-xs text-bunker-muted py-3 text-center">Нажимай на плашки ниже по порядку от 1 до ${t.items.length}</div>`}
+              </div>
+
+              ${!ans ? `
+                <div class="space-y-2">
+                  <div class="font-mono text-[10px] text-bunker-muted">ДОСТУПНЫЕ ЭТАПЫ:</div>
+                  ${remainingItems}
+                </div>
+                <button
+                  onclick="submitChainTask()"
+                  class="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm active:scale-98 transition"
+                >
+                  Проверить цепочку (${s.chainSelected.length}/${t.items.length})
+                </button>
+              ` : ''}
+            </div>
+          `;
+        }
+
+        stageHtml = `
+          <div class="rounded-2xl bg-bunker-card border ${s.inQuarantine ? 'border-red-500/50' : 'border-bunker-border'} p-4 space-y-4 animate-in">
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg ${
+                s.inQuarantine ? 'bg-red-500/20 text-red-300' : 'bg-cyan-500/15 text-cyan-300'
+              } font-mono text-[11px] font-bold">
+                ${s.inQuarantine ? '☣ КАРАНТИН • БЕЗ ОШИБОК' : '🎯 ШАГ 3/3 • КОНТРОЛЬ ПОНИМАНИЯ'}
+              </span>
+              ${s.inQuarantine ? '' : `
+                <button onclick="goToBriefing()" class="text-xs font-mono text-bunker-muted underline">← к схеме</button>
+              `}
+            </div>
+
+            <div class="text-xs font-mono text-bunker-muted">${block.topic}</div>
+            <h2 class="text-[16px] font-bold text-bunker-text leading-relaxed">${t.question}</h2>
+
+            ${interactionHtml}
+
+            ${ans ? `
+              <div class="rounded-xl p-3.5 border text-sm leading-relaxed animate-in ${
+                ans.isCorrect
+                  ? 'bg-emerald-950/50 border-emerald-500/60 text-emerald-100'
+                  : 'bg-red-950/50 border-red-500/60 text-red-100'
+              }">
+                <div class="font-mono text-xs font-bold mb-1 ${ans.isCorrect ? 'text-emerald-400' : 'text-red-300'}">
+                  ${ans.isCorrect ? '✓ ЧЁТКО! УЗЕЛ ЗАЧИЩЕН' : '✕ СБОЙ! КАРТОЧКА ОТПРАВЛЕНА В КАРАНТИН В КОНЕЦ СЕКТОРА'}
+                </div>
+                ${ans.explanation}
+              </div>
+              <button onclick="nextSectorStep()" class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm active:scale-98 transition">
+                Дальше →
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      main.innerHTML = `
+        <div class="space-y-3.5">
+          ${topBar}
+          ${stageHtml}
+        </div>
+      `;
+    }
+
+    function renderSectorDone() {
+      const main = document.getElementById('main-view');
+      const s = APP.session;
+      const sectorIdx = SECTORS.findIndex(sec => sec.id === s.sectorId);
+      const sector = SECTORS[sectorIdx];
+      const nextSector = SECTORS[sectorIdx + 1];
+
+      main.innerHTML = `
+        <div class="rounded-2xl bg-bunker-card border border-emerald-500/50 p-5 text-center space-y-4 animate-in">
+          <div class="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-3xl">
+            ✅
+          </div>
+          <div class="font-mono text-xs text-emerald-400 font-bold">${sector.code} ЗАЧИЩЕН</div>
+          <h2 class="text-xl font-bold text-bunker-text">${sector.title}</h2>
+          <p class="text-sm text-bunker-muted leading-relaxed">
+            Все узлы и карантинные карточки закрыты на 100%. Термины зафиксированы.
+          </p>
+          <div class="grid grid-cols-2 gap-2.5 text-left">
+            <div class="rounded-xl bg-bunker-elevated p-3 border border-bunker-border">
+              <div class="text-[11px] font-mono text-bunker-muted">ОШИБОК С 1-Й ПОПЫТКИ</div>
+              <div class="text-lg font-bold text-emerald-300 mt-0.5">${s.mistakesFirstTry}</div>
+            </div>
+            <div class="rounded-xl bg-bunker-elevated p-3 border border-bunker-border">
+              <div class="text-[11px] font-mono text-bunker-muted">СЕРИЯ ОТВЕТОВ</div>
+              <div class="text-lg font-bold text-amber-300 mt-0.5">🔥 ${APP.progress.streak}</div>
+            </div>
+          </div>
+
+          <div class="space-y-2.5 pt-2">
+            ${nextSector ? `
+              <button onclick="startSector('${nextSector.id}')" class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm active:scale-98 transition">
+                Идти дальше: ${nextSector.code} →
+              </button>
+            ` : `
+              <button onclick="startBossExam()" class="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm active:scale-98 transition">
+                🎯 Запустить школьную контрольную (Босс) →
+              </button>
+            `}
+            <button onclick="goHome()" class="w-full py-3 rounded-xl bg-bunker-elevated border border-bunker-border text-sm text-bunker-text">
+              Вернуться в штаб
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    /* =========================================================================
+     * 9. ФИНАЛЬНЫЙ БОСС: СИМУЛЯТОР ШКОЛЬНОЙ КОНТРОЛЬНОЙ (15 ЗАДАНИЙ)
+     * ========================================================================= */
+    function startBossExam() {
+      TG.hapticTap();
+      if (APP.examTimerInterval) clearInterval(APP.examTimerInterval);
+
+      const preparedQuestions = EXAM_QUESTIONS.map(q => {
+        if (q.type === 'single' || q.type === 'multi') {
+          return Object.assign({}, q, { shuffledOptions: shuffleArray(q.options) });
+        }
+        if (q.type === 'sequence') {
+          return Object.assign({}, q, { shuffledItems: shuffleArray(q.items) });
+        }
+        return q;
+      });
+
+      APP.screen = 'exam';
+      APP.examSession = {
+        questions: preparedQuestions,
+        idx: 0,
+        startTime: Date.now(),
+        elapsedSec: 0,
+        currentSelected: [], // массив id выбранных опций / элементов последовательности
+        results: [] // { q, isCorrect, userSelection }
+      };
+
+      APP.examTimerInterval = setInterval(() => {
+        if (APP.screen === 'exam' && APP.examSession) {
+          APP.examSession.elapsedSec = Math.floor((Date.now() - APP.examSession.startTime) / 1000);
+          const timerEl = document.getElementById('exam-timer');
+          if (timerEl) timerEl.textContent = formatDuration(APP.examSession.elapsedSec);
+        }
+      }, 1000);
+
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function toggleExamOption(optId) {
+      const ex = APP.examSession;
+      if (!ex) return;
+      const q = ex.questions[ex.idx];
+      TG.hapticTap();
+
+      if (q.type === 'single') {
+        ex.currentSelected = [optId];
+      } else if (q.type === 'multi') {
+        const pos = ex.currentSelected.indexOf(optId);
+        if (pos !== -1) {
+          ex.currentSelected.splice(pos, 1);
+        } else {
+          if (ex.currentSelected.length >= 3) {
+            showToast('Нужно выбрать ровно 3 ответа (сними лишний, чтобы заменить)', true);
+            return;
+          }
+          ex.currentSelected.push(optId);
+        }
+      } else if (q.type === 'sequence') {
+        const pos = ex.currentSelected.indexOf(optId);
+        if (pos !== -1) {
+          ex.currentSelected.splice(pos, 1);
+        } else {
+          ex.currentSelected.push(optId);
+        }
+      }
+      render();
+    }
+
+    function submitExamQuestion() {
+      const ex = APP.examSession;
+      if (!ex) return;
+      const q = ex.questions[ex.idx];
+
+      if (q.type === 'single' && ex.currentSelected.length !== 1) {
+        showToast('Выбери один вариант ответа!', true);
+        return;
+      }
+      if (q.type === 'multi' && ex.currentSelected.length !== 3) {
+        showToast('В этом задании нужно выбрать ровно ТРИ ответа!', true);
+        return;
+      }
+      if (q.type === 'sequence' && ex.currentSelected.length !== q.items.length) {
+        showToast(`Расставь все ${q.items.length} элементов по порядку!`, true);
+        return;
+      }
+
+      let isCorrect = false;
+      if (q.type === 'single') {
+        const chosen = q.options.find(o => o.id === ex.currentSelected[0]);
+        isCorrect = Boolean(chosen && chosen.correct);
+      } else if (q.type === 'multi') {
+        const rightIds = q.options.filter(o => o.correct).map(o => o.id).sort();
+        const userIds = ex.currentSelected.slice().sort();
+        isCorrect = rightIds.length === userIds.length && rightIds.every((id, i) => id === userIds[i]);
+      } else if (q.type === 'sequence') {
+        isCorrect = q.correctOrder.every((id, i) => ex.currentSelected[i] === id);
+      }
+
+      TG.hapticTap();
+      ex.results.push({
+        q,
+        isCorrect,
+        userSelection: ex.currentSelected.slice()
+      });
+
+      if (ex.idx + 1 < ex.questions.length) {
+        ex.idx += 1;
+        ex.currentSelected = [];
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        finishBossExam();
+      }
+    }
+
+    function finishBossExam() {
+      if (APP.examTimerInterval) {
+        clearInterval(APP.examTimerInterval);
+        APP.examTimerInterval = null;
+      }
+      const ex = APP.examSession;
+      const elapsedSec = Math.max(1, Math.floor((Date.now() - ex.startTime) / 1000));
+      const timeStr = formatDuration(elapsedSec);
+
+      const score = ex.results.filter(r => r.isCorrect).length;
+      const total = ex.questions.length;
+      const pct = Math.round((score / total) * 100);
+      const grade = score >= 13 ? 5 : score >= 10 ? 4 : score >= 7 ? 3 : 2;
+
+      const clearedCount = getClearedCount();
+      const bypass = Boolean(APP.progress.parentBypassUsed);
+      const missedTopics = ex.results.filter(r => !r.isCorrect).map(r => `${r.q.par}: ${r.q.topic}`);
+      const verifyCode = computeVerifyCode(score, clearedCount, bypass, timeStr);
+
+      const summary = {
+        score,
+        total,
+        pct,
+        grade,
+        timeStr,
+        clearedCount,
+        bypass,
+        missedTopics,
+        verifyCode,
+        details: ex.results
+      };
+
+      APP.examResultData = summary;
+      if (!APP.progress.lastExam || score >= APP.progress.lastExam.score) {
+        APP.progress.lastExam = {
+          score,
+          total,
+          pct,
+          grade,
+          timeStr,
+          clearedCount,
+          bypass,
+          missedTopics,
+          verifyCode
+        };
+      } else {
+        // Всегда обновляем последний отчёт для честной отправки папе актуальной попытки
+        APP.progress.lastExam = {
+          score,
+          total,
+          pct,
+          grade,
+          timeStr,
+          clearedCount,
+          bypass,
+          missedTopics,
+          verifyCode
+        };
+      }
+
+      if (grade >= 4) {
+        TG.hapticSuccess();
+        APP.progress.xp += 120;
+      } else {
+        TG.hapticError();
+      }
+      saveProgress();
+
+      APP.screen = 'examResult';
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function renderExam() {
+      const main = document.getElementById('main-view');
+      const ex = APP.examSession;
+      const q = ex.questions[ex.idx];
+      const pct = Math.round(((ex.idx + 1) / ex.questions.length) * 100);
+
+      let bodyHtml = '';
+      if (q.type === 'single' || q.type === 'multi') {
+        const badgeText = q.type === 'multi'
+          ? 'ФОРМАТ ВПР: ВЫБЕРИТЕ РОВНО 3 ОТВЕТА ИЗ 6'
+          : 'ТЕСТ ФГОС: ВЫБЕРИТЕ 1 ВЕРНЫЙ ОТВЕТ';
+
+        bodyHtml = `
+          <div class="font-mono text-[11px] text-amber-300">${badgeText}</div>
+          <div class="space-y-2.5">
+            ${q.shuffledOptions.map(opt => {
+              const active = ex.currentSelected.includes(opt.id);
+              return `
+                <button
+                  onclick="toggleExamOption('${opt.id}')"
+                  class="w-full text-left p-3.5 rounded-xl border text-sm leading-snug flex items-start gap-3 transition active:scale-[0.99] ${
+                    active
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-50 font-medium'
+                      : 'bg-bunker-elevated border-bunker-border text-bunker-text hover:border-amber-500/40'
+                  }"
+                >
+                  <span class="w-5 h-5 mt-0.5 rounded-md border flex items-center justify-center shrink-0 font-mono text-xs ${
+                    active ? 'bg-amber-400 border-amber-400 text-black font-bold' : 'border-bunker-muted'
+                  }">${active ? '✓' : ''}</span>
+                  <span>${opt.text}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `;
+      } else if (q.type === 'sequence') {
+        const chosenHtml = ex.currentSelected.map((id, i) => {
+          const it = q.items.find(x => x.id === id);
+          return `
+            <button
+              onclick="toggleExamOption('${id}')"
+              class="w-full text-left px-3 py-2.5 rounded-xl bg-amber-950/50 border border-amber-400/70 text-xs sm:text-sm text-amber-100 flex items-center gap-2.5"
+            >
+              <span class="w-6 h-6 rounded-lg bg-amber-400 text-black font-mono font-bold text-xs flex items-center justify-center shrink-0">${i + 1}</span>
+              <span>${it ? it.text : ''}</span>
+            </button>
+          `;
+        }).join('');
+
+        const poolHtml = q.shuffledItems
+          .filter(it => !ex.currentSelected.includes(it.id))
+          .map(it => `
+            <button
+              onclick="toggleExamOption('${it.id}')"
+              class="w-full text-left px-3.5 py-2.5 rounded-xl bg-bunker-elevated border border-bunker-border text-xs sm:text-sm text-bunker-text"
+            >
+              + ${it.text}
+            </button>
+          `).join('');
+
+        bodyHtml = `
+          <div class="font-mono text-[11px] text-amber-300">ФОРМАТ ВПР: УСТАНОВИТЕ ПОСЛЕДОВАТЕЛЬНОСТЬ</div>
+          <div class="rounded-xl bg-[#0d1410] border border-dashed border-amber-500/40 p-3 min-h-[82px] space-y-2">
+            <div class="font-mono text-[10px] text-amber-300">ТВОЙ ПОРЯДОК ОТВЕТА (нажми, чтобы снять):</div>
+            ${chosenHtml || `<div class="text-xs text-bunker-muted py-3 text-center">Нажимай на стадии ниже строго по порядку</div>`}
+          </div>
+          <div class="space-y-2">
+            ${poolHtml}
+          </div>
+        `;
+      }
+
+      main.innerHTML = `
+        <div class="space-y-3.5 animate-in">
+          <div class="flex items-center justify-between font-mono text-xs text-amber-300">
+            <span>КОНТРОЛЬНАЯ РАБОТА • ${ex.idx + 1} / ${ex.questions.length} (${q.par})</span>
+            <span>⏱ <span id="exam-timer">${formatDuration(ex.elapsedSec)}</span></span>
+          </div>
+          <div class="w-full h-1.5 bg-bunker-elevated rounded-full overflow-hidden">
+            <div class="h-full bg-amber-400 transition-all duration-300" style="width: ${pct}%"></div>
+          </div>
+
+          <div class="rounded-2xl bg-bunker-card border border-amber-500/40 p-4 space-y-4">
+            <h2 class="text-[16px] font-bold text-bunker-text leading-relaxed">${q.question}</h2>
+            ${bodyHtml}
+            <button
+              onclick="submitExamQuestion()"
+              class="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm active:scale-98 transition"
+            >
+              ${ex.idx + 1 === ex.questions.length ? 'Завершить контрольную и получить оценку' : 'Ответить и далее →'}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    /* =========================================================================
+     * 10. ЭКРАН РЕЗУЛЬТАТА И ОТПРАВКА ЗАЩИЩЁННОГО ОТЧЁТА ПАПЕ В TELEGRAM
+     * ========================================================================= */
+    function buildReportText(rep) {
+      const modeLabel = rep.bypass ? 'Тестовый вход (открыто папой)' : `Честный допуск (${rep.clearedCount}/4 секторов)`;
+      const mistakesStr = rep.missedTopics && rep.missedTopics.length > 0
+        ? rep.missedTopics.map(t => `• ${t}`).join('\n')
+        : '• Без ошибок — все темы §5–7 закрыты чисто!';
+
+      return [
+        '📊 ОТЧЁТ ОБЪЕКТ-420 [БИОЛОГИЯ 7 КЛ., §5–7]',
+        'Оперативник: Игорь (Ваня)',
+        `Результат контрольной: ${rep.score}/${rep.total} (${rep.pct}%)`,
+        `Школьная оценка: ${rep.grade}`,
+        `Время выполнения: ${rep.timeStr}`,
+        `Режим прохождения: ${modeLabel}`,
+        'Проблемные узлы:',
+        mistakesStr,
+        `Проверочный код: ${rep.verifyCode}`
+      ].join('\n');
+    }
+
+    function sendReportTelegram() {
+      const rep = APP.examResultData || APP.progress.lastExam;
+      if (!rep) return;
+      TG.hapticTap();
+      const text = buildReportText(rep);
+      const shareUrl = `https://t.me/share/url?url=${encodeURIComponent('ОБЪЕКТ-420 (§5–§7)')}&text=${encodeURIComponent('\n' + text)}`;
+
+      try {
+        if (TG.webapp && typeof TG.webapp.openTelegramLink === 'function') {
+          TG.webapp.openTelegramLink(shareUrl);
+          return;
+        }
+      } catch (e) {}
+      window.open(shareUrl, '_blank');
+    }
+
+    function copyReportClipboard() {
+      const rep = APP.examResultData || APP.progress.lastExam;
+      if (!rep) return;
+      TG.hapticSuccess();
+      const text = buildReportText(rep);
+      copyTextSafe(text);
+      showToast('Отчёт с кодом скопирован! Вставь его в чат папе.');
+    }
+
+    function viewLastExamReport() {
+      if (!APP.progress.lastExam) return;
+      APP.examResultData = APP.progress.lastExam;
+      APP.screen = 'examResult';
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function renderExamResult() {
+      const main = document.getElementById('main-view');
+      const rep = APP.examResultData || APP.progress.lastExam;
+      if (!rep) {
+        goHome();
+        return;
+      }
+
+      const gradeColors = {
+        5: 'text-emerald-400 border-emerald-500/60 bg-emerald-950/40',
+        4: 'text-amber-300 border-amber-500/60 bg-amber-950/40',
+        3: 'text-orange-300 border-orange-500/60 bg-orange-950/40',
+        2: 'text-red-400 border-red-500/60 bg-red-950/40'
+      };
+
+      const detailsHtml = rep.details ? rep.details.map((item, idx) => `
+        <div class="rounded-xl p-3.5 border ${
+          item.isCorrect ? 'bg-emerald-950/25 border-emerald-500/30' : 'bg-red-950/35 border-red-500/50'
+        } space-y-1.5">
+          <div class="flex items-center justify-between gap-2 font-mono text-xs">
+            <span class="${item.isCorrect ? 'text-emerald-400' : 'text-red-300'} font-bold">
+              ${item.isCorrect ? '✓ ВЕРНО' : '✕ ОШИБКА'} • Задание ${idx + 1} (${item.q.par})
+            </span>
+          </div>
+          <div class="text-xs font-semibold text-bunker-text leading-snug">${item.q.question}</div>
+          ${!item.isCorrect ? `
+            <div class="text-xs text-amber-200/95 pt-1 border-t border-red-500/25 leading-relaxed">
+              <b>Правило из учебника:</b> ${item.q.rule}
+            </div>
+          ` : ''}
+        </div>
+      `).join('') : '';
+
+      main.innerHTML = `
+        <div class="space-y-4 animate-in">
+          <div class="rounded-2xl bg-bunker-card border border-bunker-border p-5 text-center space-y-4">
+            <div class="font-mono text-xs text-bunker-muted">ИТОГ СИМУЛЯЦИИ ШКОЛЬНОЙ КОНТРОЛЬНОЙ</div>
+
+            <div class="inline-flex flex-col items-center px-6 py-3 rounded-2xl border-2 ${gradeColors[rep.grade]}">
+              <span class="font-mono text-xs uppercase">Оценка</span>
+              <span class="text-4xl font-extrabold mt-0.5">${rep.grade}</span>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="rounded-xl bg-bunker-elevated p-2.5 border border-bunker-border">
+                <div class="font-mono text-[10px] text-bunker-muted">БАЛЛЫ</div>
+                <div class="font-bold text-base text-bunker-text">${rep.score}/${rep.total} (${rep.pct}%)</div>
+              </div>
+              <div class="rounded-xl bg-bunker-elevated p-2.5 border border-bunker-border">
+                <div class="font-mono text-[10px] text-bunker-muted">ВРЕМЯ</div>
+                <div class="font-bold text-base text-bunker-text">${rep.timeStr}</div>
+              </div>
+              <div class="rounded-xl bg-bunker-elevated p-2.5 border border-bunker-border">
+                <div class="font-mono text-[10px] text-bunker-muted">КОД ПАПЫ</div>
+                <div class="font-mono font-bold text-xs text-emerald-400 mt-1">${rep.verifyCode}</div>
+              </div>
+            </div>
+
+            <!-- Блок отправки отчёта папе -->
+            <div class="space-y-2.5 pt-1">
+              <button
+                onclick="sendReportTelegram()"
+                class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm active:scale-98 transition"
+              >
+                📨 Отправить результат папе в Telegram
+              </button>
+              <button
+                onclick="copyReportClipboard()"
+                class="w-full py-3 rounded-xl bg-bunker-elevated border border-emerald-500/40 text-emerald-300 font-semibold text-sm active:scale-98 transition"
+              >
+                📋 Скопировать текст отчёта с кодом
+              </button>
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <button onclick="startBossExam()" class="py-2.5 rounded-xl bg-bunker-elevated border border-bunker-border text-xs font-semibold text-amber-300">
+                  🔄 Пересдать тест
+                </button>
+                <button onclick="goHome()" class="py-2.5 rounded-xl bg-bunker-elevated border border-bunker-border text-xs font-semibold text-bunker-text">
+                  ← В штаб
+                </button>
+              </div>
+            </div>
+          </div>
+
+          ${detailsHtml ? `
+            <div class="space-y-2.5">
+              <h3 class="font-mono text-xs text-bunker-muted px-1">ПОДРОБНЫЙ РАЗБОР КАЖДОГО ЗАДАНИЯ:</h3>
+              ${detailsHtml}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    /* =========================================================================
+     * 11. МОДАЛКИ: ШПАРГАЛКА 60 СЕК, ПАМЯТКА АНТИ-ПУТАНИЦЫ И ПАНЕЛЬ ПАПЫ
+     * ========================================================================= */
+    function openCheatSheetModal() {
+      TG.hapticTap();
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-base text-amber-300 font-mono">📋 ШПОРА ЗА 60 СЕКУНД (§ 5–7)</h3>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-lg bg-bunker-elevated text-bunker-muted">✕</button>
+          </div>
+
+          <div class="space-y-3 text-xs leading-relaxed text-bunker-text">
+            <div class="p-3 rounded-xl bg-bunker-elevated border border-bunker-border">
+              <div class="font-mono font-bold text-emerald-400 mb-1">§ 5. ВЫСШИЕ СПОРОВЫЕ И РИНИОФИТЫ</div>
+              • <b>Риниофиты</b> (420–400 млн лет назад, вымерли, ~25 см): есть покровная ткань и ризоиды, <b>корней/стеблей/листьев НЕТ</b>.<br>
+              • <b>4 отдела:</b> Моховидные, Папоротниковидные, Хвощевидные, Плауновидные.<br>
+              • <b>Спорангий</b> — орган, где зреют споры. Для <b>оплодотворения</b> всем споровым строго нужна <b>вода</b>!
+            </div>
+
+            <div class="p-3 rounded-xl bg-bunker-elevated border border-bunker-border">
+              <div class="font-mono font-bold text-emerald-400 mb-1">§ 6. МОХОВИДНЫЕ (ДО 80 СМ, КОРНЕЙ НЕТ!)</div>
+              • Доминирует <b>ГАМЕТОФИТ</b> (сам кустик). Спорофит — <b>коробочка на ножке</b>. Из споры растёт зелёная нить — <b>предросток (протонема)</b>.<br>
+              • <b>Риччия</b> (печёночный мох): вильчатое слоевище.<br>
+              • <b>Кукушкин лён</b>: прямой стебель, <b>ЕСТЬ ризоиды</b>, двудомный.<br>
+              • <b>Сфагнум</b>: ветвистый стебель, <b>НЕТ ризоидов</b>, 2 типа клеток (зелёные + мёртвые водоносные ×20–25 воды), антисептик <b>сфагнол</b>, образует <b>торф</b>.
+            </div>
+
+            <div class="p-3 rounded-xl bg-bunker-elevated border border-bunker-border">
+              <div class="font-mono font-bold text-emerald-400 mb-1">§ 7. ПАПОРОТНИКИ, ПЛАУНЫ, ХВОЩИ</div>
+              • Доминирует <b>СПОРОФИТ</b>. Есть <b>настоящие корни</b>, проводящие и механические ткани (до 20 м). Дали <b>каменный уголь</b> (300 млн лет назад).<br>
+              • <b>Папоротники</b>: под землёй побег — <b>корневище</b>; листья — <b>вайи</b> (снизу спорангии); из споры пластинка — <b>заросток</b>. <i>Сальвиния</i> — водный без корней.<br>
+              • <b>Плауны</b>: спороносные колоски, споры для литья металла, редкие.<br>
+              • <b>Хвощ полевой</b>: кремнезём, маркер <b>кислой почвы</b> (нужно известкование); весной — бурый побег со спорами, летом — зелёный.
+            </div>
+          </div>
+
+          <button onclick="closeModal()" class="w-full py-3 rounded-xl bg-emerald-500 text-black font-bold text-sm">
+            Понял, закрыть
+          </button>
+        </div>
+      `);
+    }
+
+    function openAntiConfusionTip() {
+      TG.hapticTap();
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-base text-emerald-300 font-mono">🧠 КАК НЕ ЗАПУТАТЬСЯ НА КОНТРОЛЬНОЙ</h3>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-lg bg-bunker-elevated text-bunker-muted">✕</button>
+          </div>
+          <div class="space-y-2.5 text-sm text-bunker-text leading-relaxed">
+            <p>Внутри каждого узла информация разделена цветом:</p>
+            <div class="p-3 rounded-xl bg-amber-950/35 border border-amber-500/40 text-xs">
+              <b class="text-amber-300">🔦 Янтарный блок (Полевая аналогия)</b> — только чтобы представить, как механизм работает физически (фильтр, гидрозатвор, тоннель). В школьной тетради эти слова не пишем!
+            </div>
+            <div class="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/50 text-xs">
+              <b class="text-emerald-300">🎓 Зелёный блок (Пароль для контрольной)</b> — точные формулировки из твоего учебника В. В. Пасечника. Именно они встречаются во всех кнопках теста и на контрольной.
+            </div>
+          </div>
+          <button onclick="closeModal()" class="w-full py-3 rounded-xl bg-emerald-500 text-black font-bold text-sm">
+            Принято!
+          </button>
+        </div>
+      `);
+    }
+
+    function openParentModal() {
+      TG.hapticTap();
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-base text-amber-300 font-mono">⚙️ ПАНЕЛЬ ПАПЫ И ПРОВЕРКА КОДА</h3>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-lg bg-bunker-elevated text-bunker-muted">✕</button>
+          </div>
+
+          <!-- Проверка подлинности кода из сообщения Вани -->
+          <div class="p-3.5 rounded-xl bg-bunker-elevated border border-bunker-border space-y-2.5">
+            <div class="font-mono text-xs text-emerald-400 font-bold">1. ПРОВЕРИТЬ КОД ИЗ СООБЩЕНИЯ ВАНИ</div>
+            <p class="text-xs text-bunker-muted">Введи данные из присланного отчёта, чтобы убедиться, что цифры не исправлены вручную:</p>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <label class="block text-bunker-muted mb-1">Баллы (0–15):</label>
+                <input id="ver-score" type="number" min="0" max="15" value="14" class="w-full px-2.5 py-2 rounded-lg bg-bunker-bg border border-bunker-border text-bunker-text font-mono"/>
+              </div>
+              <div>
+                <label class="block text-bunker-muted mb-1">Время (ММ:СС):</label>
+                <input id="ver-time" type="text" placeholder="05:30" value="05:30" class="w-full px-2.5 py-2 rounded-lg bg-bunker-bg border border-bunker-border text-bunker-text font-mono"/>
+              </div>
+              <div>
+                <label class="block text-bunker-muted mb-1">Секторов (0–4):</label>
+                <input id="ver-sec" type="number" min="0" max="4" value="4" class="w-full px-2.5 py-2 rounded-lg bg-bunker-bg border border-bunker-border text-bunker-text font-mono"/>
+              </div>
+              <div>
+                <label class="block text-bunker-muted mb-1">Код VN-...:</label>
+                <input id="ver-code" type="text" placeholder="VN-XXXX-XX" class="w-full px-2.5 py-2 rounded-lg bg-bunker-bg border border-bunker-border text-bunker-text font-mono uppercase"/>
+              </div>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-bunker-muted pt-1">
+              <input id="ver-bypass" type="checkbox" class="rounded"/> В отчёте указан «Тестовый вход (открыто папой)»
+            </label>
+            <button onclick="runCodeCheck()" class="w-full py-2.5 rounded-xl bg-emerald-500 text-black font-bold text-xs">
+              Проверить подлинность отчёта
+            </button>
+            <div id="ver-output" class="text-xs font-mono hidden p-2.5 rounded-lg"></div>
+          </div>
+
+          <!-- Управление доступом -->
+          <div class="p-3.5 rounded-xl bg-bunker-elevated border border-bunker-border space-y-2">
+            <div class="font-mono text-xs text-amber-300 font-bold">2. УПРАВЛЕНИЕ ТРЕНАЖЁРОМ</div>
+            <button onclick="unlockAllParent()" class="w-full py-2.5 rounded-xl bg-amber-500/20 border border-amber-500/50 text-amber-200 text-xs font-semibold">
+              🔓 Открыть все сектора и Контрольную для просмотра папой
+            </button>
+            <p class="text-[11px] text-bunker-muted">
+              Внимание: если включить этот режим, в итоговом отчёте Вани появится пометка «Тестовый вход (открыто папой)». Чтобы Ваня проходил честно с нуля — нажми сброс ниже.
+            </p>
+            <button onclick="resetAllProgress()" class="w-full py-2.5 rounded-xl bg-red-950/60 border border-red-500/50 text-red-200 text-xs font-semibold">
+              🗑 Сбросить весь прогресс перед стартом Вани
+            </button>
+          </div>
+
+          <!-- Краткая шпаргалка запуска в Telegram -->
+          <div class="p-3.5 rounded-xl bg-bunker-elevated border border-bunker-border space-y-1.5 text-xs text-bunker-muted leading-relaxed">
+            <div class="font-mono text-xs text-cyan-300 font-bold">3. КАК ЗАПУСТИТЬ В TELEGRAM ЗА 3 МИНУТЫ</div>
+            <div>1) Сохрани этот файл как <code class="text-bunker-text">index.html</code> и закинь на бесплатный HTTPS-хостинг: <b>app.netlify.com/drop</b> или <b>pages.cloudflare.com</b> (просто перетащи папку с файлом мышкой — получишь ссылку <code class="text-bunker-text">https://...</code>).</div>
+            <div>2) Открой в Telegram <b>@BotFather</b> → <code class="text-bunker-text">/newbot</code> → задай имя бота.</div>
+            <div>3) Отправь <b>@BotFather</b> команду <code class="text-bunker-text">/setmenubutton</code> → выбери бота → вставь полученную HTTPS-ссылку и название кнопки «Открыть ОБЪЕКТ-420». Готово!</div>
+          </div>
+        </div>
+      `);
+    }
+
+    function runCodeCheck() {
+      const score = Number(document.getElementById('ver-score').value || 0);
+      const timeStr = String(document.getElementById('ver-time').value || '').trim();
+      const secCount = Number(document.getElementById('ver-sec').value || 0);
+      const codeInput = String(document.getElementById('ver-code').value || '').trim().toUpperCase();
+      const bypass = Boolean(document.getElementById('ver-bypass').checked);
+      const out = document.getElementById('ver-output');
+
+      const expected = computeVerifyCode(score, secCount, bypass, timeStr);
+      out.classList.remove('hidden');
+
+      if (codeInput === expected) {
+        TG.hapticSuccess();
+        out.className = 'text-xs font-mono p-2.5 rounded-lg bg-emerald-950/70 border border-emerald-500 text-emerald-200';
+        out.textContent = `✓ ПОДЛИННЫЙ ОТЧЁТ! Код ${expected} полностью совпадает.`;
+      } else {
+        TG.hapticError();
+        out.className = 'text-xs font-mono p-2.5 rounded-lg bg-red-950/70 border border-red-500 text-red-200';
+        out.textContent = `✕ КОД НЕ СОВПАДАЕТ! Для этих цифр должен быть код ${expected} (проверь точность ввода или цифры были изменены).`;
+      }
+    }
+
+    function unlockAllParent() {
+      TG.hapticTap();
+      APP.progress.parentBypassUsed = true;
+      saveProgress();
+      closeModal();
+      render();
+      showToast('Все режимы разблокированы для проверки папой');
+    }
+
+    function resetAllProgress() {
+      TG.hapticTap();
+      APP.progress = getDefaultProgress();
+      saveProgress();
+      closeModal();
+      goHome();
+      showToast('Прогресс полностью очищен — готово для честного старта Вани!');
+    }
+
+    /* =========================================================================
+     * 12. ГЛАВНЫЙ ЦИКЛ РЕНДЕРА И СТАРТ ПРИЛОЖЕНИЯ
+     * ========================================================================= */
+    function render() {
+      renderHUD();
+      if (APP.screen === 'hub') {
+        renderHub();
+      } else if (APP.screen === 'sector') {
+        renderSector();
+      } else if (APP.screen === 'sectorDone') {
+        renderSectorDone();
+      } else if (APP.screen === 'exam') {
+        renderExam();
+      } else if (APP.screen === 'examResult') {
+        renderExamResult();
+      }
+    }
+
+    window.onload = function () {
+      TG.init();
+      render();
+    };
+  </script>
+</body>
+</html>
